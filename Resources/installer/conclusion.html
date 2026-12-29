@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+    body { font-family: -apple-system, "PingFang SC", sans-serif; font-size: 13px; color: #222; line-height: 1.65; margin: 0; }
+    h1 { font-size: 19px; font-weight: 600; margin: 0 0 8px; }
+    ol { margin: 8px 0 0 18px; padding: 0; }
+    li { margin-bottom: 6px; }
+    code { font-family: "SF Mono", Menlo, monospace; background: #f2f2f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .note { margin-top: 14px; padding: 10px 12px; background: #f5f5f7; border-radius: 8px; color: #444; }
+</style>
+</head>
+<body>
+<h1>安装完成</h1>
+<p>中文输入法已安装到「应用程序」。接下来还有两步：</p>
+<ol>
+    <li>系统会弹出「Mac 将无法保护你的数据不被“中文输入法.app”访问」的确认框，这是 macOS 对「系统与 App 保护覆盖」权限的警告。本应用不联网、只读取自带词库和个人词库文件，但该权限本身允许广泛访问；不接受请直接点「取消」，并在「应用程序」里删除本应用。接受则点「允许系统与 App 保护覆盖」并输入密码（也可以在「系统设置 → 隐私与安全性 → 系统与 App 保护覆盖」里手动打开「中文输入法」）。</li>
+    <li>菜单栏图标从橙色「中」恢复正常颜色后即已生效，在任意 App 里直接输入拼音即可。</li>
+</ol>
+<div class="note">如果授权窗口没有弹出，点菜单栏的「中」图标 →「未授权辅助功能，点此前往系统设置」。每次重新安装本应用后，系统可能要求重新授权一次。卸载时删除「应用程序」里的「中文输入法.app」即可；用户词库在 <code>~/Library/Application Support/PinyinX/</code>，可在菜单栏「导出用户数据 / 导入用户数据」里迁移。本应用不联网；若不放心，可用 LuLu 防火墙禁止本应用联网。</div>
+</body>
+</html>

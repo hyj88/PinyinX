@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+    body { font-family: -apple-system, "PingFang SC", sans-serif; font-size: 13px; color: #222; line-height: 1.65; margin: 0; }
+    h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+    .sub { color: #666; margin: 0 0 14px; }
+    ul { margin: 6px 0 0 18px; padding: 0; }
+    li { margin-bottom: 5px; }
+    code { font-family: "SF Mono", Menlo, monospace; background: #f2f2f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .note { margin-top: 14px; padding: 10px 12px; background: #f5f5f7; border-radius: 8px; color: #444; }
+</style>
+</head>
+<body>
+<h1>中文输入法</h1>
+<p class="sub">版本 0.4.0 · 适用于 macOS 14 及以上</p>
+<p>一个纯 Swift 自研的拼音输入法，通过全局按键拦截在任意 App 里提供候选窗与整句输入，不需要 Apple 开发者证书。</p>
+<ul>
+    <li>安装位置：<code>/Applications/中文输入法.app</code>（约 53 MB，内含 50.7 万词条词典与词级 bigram 模型）</li>
+    <li>菜单栏会显示「中 / 英」状态图标</li>
+    <li>本应用通过全局监听按键并模拟键盘输入来工作，在 macOS 27.3 上这属于「系统与 App 保护覆盖」权限，系统会显示最重的权限警告；不需要或不放心时请点「取消」，不影响系统自带输入法。本应用不联网，也可以用 LuLu 防火墙禁止它联网</li>
+    <li>双击 Shift 切换中英文；输入拼音后按 <code>↓</code> 展开多行候选</li>
+</ul>
+<div class="note">本安装包未使用开发者证书签名。在本机自行安装不受影响；若复制到其他 Mac 上安装，请右键安装包选择「打开」。</div>
+</body>
+</html>

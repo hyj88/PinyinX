@@ -1,0 +1,33 @@
+# 构建产物与本地依赖
+.build/
+dist/
+*.dSYM
+.DS_Store
+*.bak
+
+# agent / 编辑器
+.workbuddy/
+
+# Python 虚拟环境与缓存
+Tools/.venv/
+__pycache__/
+*.pyc
+
+# 生成的大文件（发布时作为 Release 附件提供，不入库）
+data/lexicon.tsv
+data/lexicon.bin
+data/bigram_counts.bin
+data/*.tsv.bak
+
+# 外部原始语料（体积大、各有许可，自行下载）
+data/raw/new/
+data/raw/cedict.txt
+data/raw/cedict.txt.gz
+data/raw/jieba_dict.txt
+data/raw/phrase_pinyin.txt
+data/raw/pinyin.txt
+data/raw/*.zip
+
+# WorkBuddy 设计稿 / 图标中间产物
+*.miora
+Resources/AppIcon.iconset/
