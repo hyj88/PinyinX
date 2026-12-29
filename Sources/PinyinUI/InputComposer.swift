@@ -34,12 +34,13 @@ public final class InputComposer {
 
         let chars = event.charactersIgnoringModifiers ?? ""
         let literal = event.characters ?? chars
+        let hasShift = event.modifierFlags.contains(.shift)
 
         // 0. 大写字母（Shift + 字母，或 Caps Lock 打开）：按字面量直接输出，不进入拼音缓冲。
         //    Caps Lock 时 characters 为大写、charactersIgnoringModifiers 为小写，也走这里。
         if literal.count == 1, let ch = literal.first, ch.isASCII, ch.isLetter, ch.isUppercase {
             guard !session.isEmpty else { return .commit(literal) }
-            if let committed = session.commitSelected(), !committed.isEmpty {
+            if let committed = session.commitToFinish(), !committed.isEmpty {
                 return .commitThenPassthrough(committed)
             }
             return .commit(literal)
@@ -53,26 +54,26 @@ public final class InputComposer {
 
         let composing = !session.isEmpty
 
-        // 2. 数字键：组合状态下选择当前页第 n 个候选
-        if composing, chars.count == 1, let ch = chars.first, let digit = ch.wholeNumberValue, (1...9).contains(digit) {
+        // 2. 数字键：组合状态下选择当前页第 n 个候选（用 literal 避免吞掉 Shift+1=! 等符号）
+        if composing, !hasShift, literal.count == 1, let ch = literal.first, let digit = ch.wholeNumberValue, (1...9).contains(digit) {
             if let text = session.commit(pageSlot: digit - 1) {
                 return session.isEmpty ? .commit(text) : .commitContinue(text)
             }
             return .handled // 当前页没有这个槽位，组合状态下吞掉数字键
         }
 
-        // 3. 翻页键：- 上一页，= 下一页
-        if composing, chars == "-" {
+        // 3. 翻页键：- 上一页，= 下一页（用 literal 避免吞掉 Shift+-=_ 与 Shift+=+）
+        if composing, literal == "-" {
             session.previousPage()
             return .handled
         }
-        if composing, chars == "=" {
+        if composing, literal == "=" {
             session.nextPage()
             return .handled
         }
 
-        // 拼音分词符：很多输入法用 ' 分隔音节（如 yu'shu），这里吞掉不产生动作
-        if composing, chars == "'" {
+        // 拼音分词符：很多输入法用 ' 分隔音节（如 yu'shu），这里吞掉不产生动作（不拦截 Shift+'="）
+        if composing, literal == "'" {
             return .handled
         }
 
@@ -114,9 +115,9 @@ public final class InputComposer {
             break
         }
 
-        // 5. 其他可打印字符（标点等）：先把当前高亮候选上屏，再让字符按正常流程输入
-        if composing, chars.count == 1, let ch = chars.first, !ch.isLetter, !ch.isNumber, !ch.isWhitespace {
-            if let text = session.commitSelected() { return .commitThenPassthrough(text) }
+        // 5. 其他可打印字符（标点等，含 Shift+1=!、Shift+9=(、Shift+0=) 等）：先完整结束当前组合，再透传该字符
+        if composing, literal.count == 1, let ch = literal.first, !ch.isLetter, !ch.isNumber, !ch.isWhitespace {
+            if let text = session.commitToFinish() { return .commitThenPassthrough(text) }
         }
 
         return .ignored

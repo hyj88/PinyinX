@@ -242,11 +242,11 @@ public final class CandidateBarView: NSView {
             (hint as NSString).draw(at: NSPoint(x: horizontalPadding, y: topPadding), withAttributes: attrs)
         }
 
-        // 页码（展开为网格时显示网格页，并提示 ↓ 可收起）
+        // 页码（展开为网格时显示网格页，并提示 ↑/Esc 可收起）
         if pageCount > 1 || isGrid {
             let pageText: String
             if isGrid {
-                pageText = pageCount > 1 ? "\(page + 1)/\(pageCount) · ↓ 收起" : "↓ 收起"
+                pageText = pageCount > 1 ? "\(page + 1)/\(pageCount) · ↑/Esc 收起" : "↑/Esc 收起"
             } else {
                 pageText = "\(page + 1)/\(pageCount)"
             }

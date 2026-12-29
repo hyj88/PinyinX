@@ -96,6 +96,32 @@ public final class InputSession {
         return commitCandidate(selected)
     }
 
+    /// 结束本次组合并上屏：若高亮是完整候选则走正常上屏（保留用户词学习）；
+    /// 若高亮是分段候选，则先上屏该段，再自动补完剩余拼音的首选完整候选（或原始拼音），确保会话彻底清空且不误学词。
+    public func commitToFinish() -> String? {
+        guard !raw.isEmpty else { return nil }
+        guard let selected = selectedCandidate else { return commitRaw() }
+        if selected.consumed >= raw.count {
+            return commitCandidate(selected, learn: true)
+        }
+        var parts: [String] = []
+        if let first = commitCandidate(selected, learn: false) {
+            parts.append(first)
+        }
+        while !raw.isEmpty {
+            if let next = candidates.first(where: { $0.consumed >= raw.count }),
+               let text = commitCandidate(next, learn: false) {
+                parts.append(text)
+            } else if let rest = commitRaw() {
+                parts.append(rest)
+            } else {
+                break
+            }
+        }
+        pendingPieces.removeAll()
+        return parts.isEmpty ? nil : parts.joined()
+    }
+
     /// 上屏当前页第 slot 个候选（0-based，对应数字键 1-9）。
     /// 展开为网格时，数字键选择"当前高亮行"的第 slot+1 列。
     public func commit(pageSlot slot: Int) -> String? {
@@ -200,16 +226,22 @@ public final class InputSession {
 
     // MARK: - 内部
 
-    private func commitCandidate(_ candidate: Candidate) -> String? {
+    private func commitCandidate(_ candidate: Candidate, learn: Bool = true) -> String? {
         // 完整候选：结束本次组合；如果之前有分段片段，合成一个新词记住
         if candidate.consumed >= raw.count {
-            finalizeLearning(with: candidate)
+            if learn {
+                finalizeLearning(with: candidate)
+            } else {
+                pendingPieces.removeAll()
+            }
             clear()
             return candidate.text
         }
 
         // 分段候选：只上屏前缀，剩余拼音继续组合并刷新候选
-        pendingPieces.append((text: candidate.text, pinyin: candidate.pinyin))
+        if learn {
+            pendingPieces.append((text: candidate.text, pinyin: candidate.pinyin))
+        }
         raw = String(raw.dropFirst(candidate.consumed))
         refresh()
         return candidate.text

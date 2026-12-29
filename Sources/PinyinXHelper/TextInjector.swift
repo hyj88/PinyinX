@@ -9,7 +9,7 @@ enum TextInjector {
 
     static func insert(_ text: String) {
         guard !text.isEmpty else { return }
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = CGEventSource(stateID: .privateState)
         let units = Array(text.utf16)
         var offset = 0
         while offset < units.count {
@@ -23,6 +23,8 @@ enum TextInjector {
             var chunk = Array(units[offset..<end])
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { break }
+            down.flags = []
+            up.flags = []
             down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)
             down.setIntegerValueField(.eventSourceUserData, value: magic)
             up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)

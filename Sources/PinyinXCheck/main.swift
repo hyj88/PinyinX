@@ -169,10 +169,14 @@ func runGridDemo(raw: String, decoder: PinyinDecoder) {
 
     // 展开模式下的数字键：选择当前高亮行的第 3 列
     let rowBase = session.pageStart + row * session.gridColumns
-    let digitPick = session.candidates[rowBase + 2].text
-    print("数字键 3 应选中: \(digitPick)（当前高亮行第 3 列）")
-    if let committed = session.commit(pageSlot: 2) {
-        print("提交结果: \(committed)  \(committed == digitPick ? "✓" : "✗")  会话结束=\(session.isEmpty)")
+    if rowBase + 2 < session.candidates.count {
+        let digitPick = session.candidates[rowBase + 2].text
+        print("数字键 3 应选中: \(digitPick)（当前高亮行第 3 列）")
+        if let committed = session.commit(pageSlot: 2) {
+            print("提交结果: \(committed)  \(committed == digitPick ? "✓" : "✗")  会话结束=\(session.isEmpty)")
+        }
+    } else {
+        print("当前行不足 3 项，跳过数字键 3 校验")
     }
 
     // 收起路径：重新输入并验证 ↑ 行移动与顶部收起、Esc 先收起再取消

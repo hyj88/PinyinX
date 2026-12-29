@@ -36,6 +36,18 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
+        // 单实例保护：避免重复启动导致多个 CGEventTap 同时拦截按键
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let myPID = ProcessInfo.processInfo.processIdentifier
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != myPID }
+            if !others.isEmpty {
+                hlog("another instance already running (pids=\(others.map { $0.processIdentifier })); exiting")
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
         buildStatusItem()
         let candidatePanel = CandidatePanel()
         candidatePanel.onSelect = { [weak self] index in self?.handlePanelClick(index) }
@@ -100,7 +112,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return
                 }
                 let userPath = Lexicon.defaultUserDictionaryURL
-                let loadedUser = lexicon.loadUserDictionary(from: userPath)
+                let loadedUser = self.selfTest ? 0 : lexicon.loadUserDictionary(from: userPath)
                 let decoder = PinyinDecoder(lexicon: lexicon)
                 let session = InputSession(decoder: decoder, pageSize: 9)
                 session.onLearnWord = { word, pinyin in
@@ -127,7 +139,6 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ("nihao", "你好"),
             ("zhongguo", "中国"),
             ("jintiantianqi", "今天天气"),
-            ("yushu", "宇叔"),
             ("xx", "谢谢"),
         ]
         var ok = true
@@ -139,11 +150,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if got != expected { ok = false }
         }
 
-        // 大写字母回归：Shift+字母 / Caps Lock 应直接输出大写字母，不进入拼音缓冲
-        func keyEvent(chars: String, ignoring: String, flags: NSEvent.ModifierFlags) -> NSEvent {
+        // 大写字母与 Shift+符号 回归：Shift+字母 / Caps Lock / Shift+数字符号 不应被错误吞掉
+        func keyEvent(chars: String, ignoring: String, flags: NSEvent.ModifierFlags, keyCode: UInt16 = 0) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                              windowNumber: 0, context: nil, characters: chars,
-                             charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: 0)!
+                             charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: keyCode)!
         }
         func checkUppercase(_ label: String, idle: Bool, event: NSEvent, expected: String, expectPassthrough: Bool) {
             _ = composer.session.cancel()
@@ -182,6 +193,32 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         checkUppercase("Shift+A while composing", idle: false,
                        event: keyEvent(chars: "A", ignoring: "A", flags: .shift),
                        expected: "你好", expectPassthrough: true)
+        // 组合中 Shift+1(!) / Shift+- (_) / Shift+= (+) / Shift+' (")：应先提交「你好」再透传符号
+        checkUppercase("Shift+1 (!) while composing", idle: false,
+                       event: keyEvent(chars: "!", ignoring: "1", flags: .shift),
+                       expected: "你好", expectPassthrough: true)
+        checkUppercase("Shift+- (_) while composing", idle: false,
+                       event: keyEvent(chars: "_", ignoring: "-", flags: .shift),
+                       expected: "你好", expectPassthrough: true)
+        checkUppercase("Shift+= (+) while composing", idle: false,
+                       event: keyEvent(chars: "+", ignoring: "=", flags: .shift),
+                       expected: "你好", expectPassthrough: true)
+        checkUppercase("Shift+' (\") while composing", idle: false,
+                       event: keyEvent(chars: "\"", ignoring: "'", flags: .shift),
+                       expected: "你好", expectPassthrough: true)
+        // 组合中选中分段候选后按逗号：应结束整个组合（不能留剩余拼音）
+        _ = composer.session.cancel()
+        for ch in "yushu" { _ = composer.session.handleLetter(ch) }
+        if let partialIdx = composer.session.candidates.firstIndex(where: { $0.consumed < 5 }) {
+            composer.session.moveSelection(by: partialIdx)
+            let res = composer.handle(event: keyEvent(chars: ",", ignoring: ",", flags: []))
+            var partialOK = false
+            if case .commitThenPassthrough(let text) = res {
+                partialOK = !text.isEmpty && composer.session.isEmpty
+            }
+            hlog("self-test partial commit on punctuation -> \(partialOK ? "OK" : "FAIL")")
+            if !partialOK { ok = false }
+        }
         // 小写字母仍正常进入拼音缓冲
         _ = composer.session.cancel()
         let lower = keyEvent(chars: "a", ignoring: "a", flags: [])
@@ -192,8 +229,38 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ok = false
         }
 
+        // 双击 Shift 检测回归（纯逻辑测试：单击不触发，双击触发）
+        do {
+            let tap = EventTapController()
+            var toggles = 0
+            tap.onDoubleShift = { toggles += 1 }
+            tap.simulateShiftTransition(down: true, at: 1.0)
+            tap.simulateShiftTransition(down: false, at: 1.08)
+            let singleOK = (toggles == 0)
+            tap.simulateShiftTransition(down: true, at: 1.25)
+            tap.simulateShiftTransition(down: false, at: 1.32)
+            let doubleOK = (toggles == 1)
+            // 超过间隔再按一次不应触发
+            tap.simulateShiftTransition(down: true, at: 2.50)
+            tap.simulateShiftTransition(down: false, at: 2.55)
+            let resetOK = (toggles == 1)
+            let shiftOK = singleOK && doubleOK && resetOK
+            hlog("self-test double-shift -> single=\(singleOK) double=\(doubleOK) reset=\(resetOK) \(shiftOK ? "OK" : "FAIL")")
+            if !shiftOK { ok = false }
+        }
+
         // 用户数据导出 / 导入回归（只动内存与临时目录，不碰真实用户词库文件）
         if let lexicon {
+            lexicon.clearUserDictionary()
+            lexicon.addUserWord("宇叔", pinyin: "yu'shu")
+            let yushuTop1 = composer.session.cancel() == false || true
+            _ = yushuTop1
+            for ch in "yushu" { _ = composer.session.handleLetter(ch) }
+            let seedOK = composer.session.candidates.first?.text == "宇叔"
+            _ = composer.session.cancel()
+            hlog("self-test seeded user word yushu -> 宇叔 \(seedOK ? "OK" : "FAIL")")
+            if !seedOK { ok = false }
+
             let exportText = lexicon.exportUserDictionaryText()
             let exportOK = exportText.contains("# PinyinX 用户词库导出 v1")
                 && exportText.contains("宇叔\tyu'shu\t")
@@ -205,13 +272,13 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
             let before = lexicon.userWordCount
 
-            // 合并导入：2 条有效（2 列 / 3 列各一条），2 行无效被跳过
+            // 合并导入：2 条有效（2 列 / 3 列各一条），3 行无效被跳过（含纯引号拼音 '''）
             let mergeFile = tmpDir.appendingPathComponent("merge.tsv")
-            try? "# 注释\r\n词条甲\tci'tiao'jia\r\n词条乙\tci'tiao'yi\t123\r\n只有一列\r\n坏拼音\t123abc\t5\r\n"
+            try? "# 注释\r\n词条甲\tci'tiao'jia\r\n词条乙\tci'tiao'yi\t123\r\n只有一列\r\n坏拼音\t123abc\t5\r\n纯引号\t'''\t5\r\n"
                 .write(to: mergeFile, atomically: true, encoding: .utf8)
             var mergeOK = false
             if let s = try? lexicon.importUserDictionary(from: mergeFile, mode: .merge) {
-                mergeOK = s.fileEntries == 2 && s.added == 2 && s.updated == 0 && s.skipped == 2
+                mergeOK = s.fileEntries == 2 && s.added == 2 && s.updated == 0 && s.skipped == 3
                     && s.replacedCount == 0
                     && lexicon.userWordCount == before + 2
                     && lexicon.lookup("citiaojia")?.first?.word == "词条甲"
@@ -222,17 +289,29 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hlog("self-test import user data (merge) -> \(mergeOK ? "OK" : "FAIL")")
             if !mergeOK { ok = false }
 
-            // 合并导入同名覆盖：更新计数 +1，总数不变
+            // 合并导入同名覆盖（且改拼音）：更新计数 +1，旧拼音桶/简拼桶必须清理干净
             let updateFile = tmpDir.appendingPathComponent("update.tsv")
-            try? "词条甲 ci'tiao'jia 5\n".write(to: updateFile, atomically: true, encoding: .utf8)
+            try? "词条甲 ci'tiao'bing 5\n".write(to: updateFile, atomically: true, encoding: .utf8)
             var updateOK = false
             if let s = try? lexicon.importUserDictionary(from: updateFile, mode: .merge) {
                 updateOK = s.fileEntries == 1 && s.added == 0 && s.updated == 1 && s.skipped == 0
                     && lexicon.userWordCount == before + 2
-                    && lexicon.lookup("citiaojia")?.first?.word == "词条甲"
+                    && lexicon.lookup("citiaobing")?.first?.word == "词条甲"
+                    && lexicon.lookup("citiaojia")?.contains(where: { $0.word == "词条甲" }) != true
+                    && lexicon.lookupAbbreviation("ctb")?.contains(where: { $0.word == "词条甲" }) == true
+                    && lexicon.lookupAbbreviation("ctj")?.contains(where: { $0.word == "词条甲" }) != true
             }
-            hlog("self-test import user data (update) -> \(updateOK ? "OK" : "FAIL")")
+            hlog("self-test import user data (update+rekey) -> \(updateOK ? "OK" : "FAIL")")
             if !updateOK { ok = false }
+
+            // 用户词覆盖基础词时保留 bigramId
+            if let baseNiHao = lexicon.lookup("nihao")?.first(where: { $0.word == "你好" }), baseNiHao.bigramId >= 0 {
+                lexicon.addUserWord("你好", pinyin: "ni'hao")
+                let mergedBid = lexicon.lookup("nihao")?.first(where: { $0.word == "你好" })?.bigramId ?? -1
+                let bidOK = mergedBid == baseNiHao.bigramId
+                hlog("self-test mergeUser preserves bigramId -> \(mergedBid) expected=\(baseNiHao.bigramId) \(bidOK ? "OK" : "FAIL")")
+                if !bidOK { ok = false }
+            }
 
             // 替换导入：只留文件里的 1 条，旧用户词（含 宇叔）全部消失
             let replaceFile = tmpDir.appendingPathComponent("replace.tsv")
@@ -261,7 +340,32 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hlog("self-test import user data (invalid file keeps words) -> \(badOK ? "OK" : "FAIL")")
             if !badOK { ok = false }
 
+            // loadUserDictionary 忽略 inf / 注释行
+            let infFile = tmpDir.appendingPathComponent("inf.tsv")
+            try? "# comment\t1\t2\n坏权重\thuai'quan'zhong\tinf\n正常词\tzheng'chang'ci\t10\n"
+                .write(to: infFile, atomically: true, encoding: .utf8)
+            lexicon.clearUserDictionary()
+            let loadedInf = lexicon.loadUserDictionary(from: infFile)
+            let infOK = loadedInf == 1 && lexicon.lookup("zhengchangci")?.first?.word == "正常词"
+                && lexicon.lookup("huaiquanzhong")?.contains(where: { $0.word == "坏权重" }) != true
+            hlog("self-test loadUserDictionary skips inf/comments -> \(infOK ? "OK" : "FAIL")")
+            if !infOK { ok = false }
+
             try? FileManager.default.removeItem(at: tmpDir)
+        }
+
+        // TSV 模式清空用户词不误删基础词典同名词 & PinyinDecoder 动态 maxKeyLength
+        if let tsvLex = try? Lexicon(tsv: "你好\tni'hao\t100\n你\tni\t50\n好\thao\t50\n") {
+            let dec = PinyinDecoder(lexicon: tsvLex)
+            tsvLex.addUserWord("你好", pinyin: "ni'hao")
+            tsvLex.clearUserDictionary()
+            let tsvClearOK = tsvLex.lookup("nihao")?.first?.word == "你好"
+            let longWord = "超长测试词"
+            let longPy = "chao'chang'ce'shi'ci"
+            tsvLex.addUserWord(longWord, pinyin: longPy)
+            let dynMaxOK = dec.decode("chaochangceshici").first?.text == longWord
+            hlog("self-test tsv clearUserDictionary & dynamic maxKeyLength -> clear=\(tsvClearOK) dynMax=\(dynMaxOK) \(tsvClearOK && dynMaxOK ? "OK" : "FAIL")")
+            if !(tsvClearOK && dynMaxOK) { ok = false }
         }
 
         hlog("self-test \(ok ? "PASS" : "FAIL")")
@@ -366,10 +470,12 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func restartHelper() {
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        task.arguments = ["-n", Bundle.main.bundleURL.path]
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let bundlePath = Bundle.main.bundleURL.path
+        task.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.05; done; /usr/bin/open \"$2\"", "_", "\(pid)", bundlePath]
         try? task.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
+        NSApp.terminate(nil)
     }
 
     @objc private func quitHelper() {
@@ -584,13 +690,13 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return Punctuation.map(ch)
     }
 
-    /// 把当前高亮候选上屏（若仍在组合中）；用于切模式、切应用、遇到未处理按键时收尾。
+    /// 把当前高亮候选上屏并结束组合（若仍在组合中）；用于切模式、遇到未处理按键时收尾。
     private func finishComposition() {
         guard let composer, composer.isComposing else {
             hidePanel()
             return
         }
-        if let text = composer.session.commitSelected(), !text.isEmpty {
+        if let text = composer.session.commitToFinish(), !text.isEmpty {
             TextInjector.insert(text)
         }
         refreshPanel()

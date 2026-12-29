@@ -68,7 +68,7 @@ PinyinX 就是为这五点做的：
 
 ## 安装
 
-1. 到 [Releases](../../releases) 下载 `PinyinX-0.4.0.pkg`（21 MB，内含 53 MB 词典与 bigram 模型；安装后 App 名为「中文输入法.app」）。
+1. 到 [Releases](../../releases) 下载 `PinyinX-0.5.0.pkg`（21 MB，内含 53 MB 词典与 bigram 模型；安装后 App 名为「中文输入法.app」）。
 2. 双击安装包，按向导安装（安装到 `/Applications/中文输入法.app`）。
    - 安装包是 **ad-hoc 签名、未公证** 的，首次可能被 Gatekeeper 拦住：右键点 `.pkg` → 选「打开」；或到「系统设置 → 隐私与安全性」点「仍要打开」。
 3. 安装完成后会弹出授权提示，按 [权限说明](#权限说明重要) 决定是否允许。

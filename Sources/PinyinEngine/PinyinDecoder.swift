@@ -24,14 +24,14 @@ public struct Candidate: Equatable, Sendable {
 ///
 /// 打分：每个词的 log P(w | prev) = log( λ·P_bg(w|prev) + (1-λ)·P_uni(w) )。
 /// 若词典没有 bigram 表或 prev 无 bigram 记录，则退化为纯一元 P_uni(w)；
-/// 若 prev 在 bigram 词表里但该搭配从未出现，则退化为 (1-λ)·P_uni(w)。
+/// 若 prev 在 bigram 词表里但该搭配从未出现，则退回一元 P_uni(w)（不惩罚）。
 ///
 /// 匹配方式：词典里的词以"去掉单引号的拼音"为键（如 xi'an 与 xian 都是 "xian"），
 /// 直接对输入串做子串匹配，因此天然兼容 "xian"（先/西安）与 "fangan"（方案/反感/发难）这类歧义。
 public final class PinyinDecoder {
     private let lexicon: Lexicon
     private let logTotal: Double
-    private let maxKeyLength: Int
+    private var maxKeyLength: Int { lexicon.maxKeyLength }
     private let beamWidth: Int
     private let bigram: BigramModel?
 
@@ -61,7 +61,6 @@ public final class PinyinDecoder {
     public init(lexicon: Lexicon, beamWidth: Int = 32, perCharBonus: Double = 0.0, wordPenalty: Double = 2.0) {
         self.lexicon = lexicon
         self.logTotal = log(max(lexicon.totalFrequency, 1))
-        self.maxKeyLength = lexicon.maxKeyLength
         self.beamWidth = beamWidth
         self.bigram = lexicon.bigram
         self.perCharBonus = perCharBonus

@@ -162,8 +162,9 @@ public final class Lexicon {
     }
 
     private func loadBinary(_ data: Data) throws {
-        enum LoadError: Error { case truncated }
+        enum LoadError: Error { case badMagic, truncated, invalid }
         guard data.count >= 208 else { throw LoadError.truncated }
+        guard Array(data.prefix(8)) == Self.binaryMagic else { throw LoadError.badMagic }
         var entryCount = 0, bucketCount = 0, hashSize = 0, abbrCount = 0
         var entryRecordsOff = 0, blobOff = 0, bucketRecordsOff = 0, hashTableOff = 0
         var bucketKeysOff = 0, bucketItemsOff = 0, abbrRecordsOff = 0, abbrKeysOff = 0, abbrItemsOff = 0
@@ -202,6 +203,18 @@ public final class Lexicon {
             rowTotalsOff = u64(192)
             abbrHashOff = u64(200)
         }
+        func checkRange(_ off: Int, _ bytes: Int) throws {
+            guard off >= 0, bytes >= 0, off <= data.count, bytes <= data.count - off else {
+                throw LoadError.truncated
+            }
+        }
+        guard hashSize > 0, (hashSize & (hashSize - 1)) == 0 else { throw LoadError.invalid }
+        guard abbrHashSize == 0 || (abbrHashSize & (abbrHashSize - 1)) == 0 else { throw LoadError.invalid }
+        try checkRange(entryRecordsOff, entryCount * 20)
+        try checkRange(bucketRecordsOff, bucketCount * 16)
+        try checkRange(hashTableOff, hashSize * 4)
+        try checkRange(abbrRecordsOff, abbrCount * 16)
+        try checkRange(abbrHashOff, abbrHashSize * 4)
         self.entryCount = entryCount
         binary = BinaryTable(
             data: data,
@@ -223,6 +236,10 @@ public final class Lexicon {
         )
         if bigramPairCount > 0, bigramVocabCount > 0 {
             let rowCount = bigramVocabCount + 1
+            try checkRange(rowOffOff, rowCount * 4)
+            try checkRange(nextIdsOff, bigramPairCount * 4)
+            try checkRange(pairCountsOff, bigramPairCount * 4)
+            try checkRange(rowTotalsOff, bigramVocabCount * 4)
             var rowOffsets = [UInt32](repeating: 0, count: rowCount)
             var nextIds = [UInt32](repeating: 0, count: bigramPairCount)
             var pairCounts = [UInt32](repeating: 0, count: bigramPairCount)
@@ -380,7 +397,7 @@ public final class Lexicon {
         let pyOff = readU32(rec, 4)
         let wordLen = readU16(rec, 8)
         let pyLen = readU16(rec, 10)
-        let freq = Double(rec.loadUnaligned(fromByteOffset: 12, as: Float.self))
+        let freq = Double(Float(bitPattern: UInt32(littleEndian: rec.loadUnaligned(fromByteOffset: 12, as: UInt32.self))))
         let bigramId = Int32(littleEndian: rec.loadUnaligned(fromByteOffset: 16, as: Int32.self))
         let blob = base + bin.blobOff
         let word = String(decoding: UnsafeRawBufferPointer(start: blob + wordOff, count: wordLen), as: UTF8.self)
@@ -398,7 +415,8 @@ public final class Lexicon {
         let tableBase = base + bin.hashTableOff
         let recBase = base + bin.bucketRecordsOff
         let keysBase = base + bin.bucketKeysOff
-        while true {
+        var probes = 0
+        while probes <= bin.hashMask {
             let v = readU32(tableBase, slot * 4)
             if v == 0 { return nil }
             let bi = v - 1
@@ -409,7 +427,9 @@ public final class Lexicon {
                 return bi
             }
             slot = (slot + 1) & bin.hashMask
+            probes += 1
         }
+        return nil
     }
 
     /// 按字节键查全拼桶（key 为去掉单引号的拼音，如 "nihao"）
@@ -451,7 +471,8 @@ public final class Lexicon {
         let tableBase = base + bin.abbrHashTableOff
         let recBase = base + bin.abbrRecordsOff
         let keysBase = base + bin.abbrKeysOff
-        while true {
+        var probes = 0
+        while probes <= bin.abbrHashMask {
             let v = readU32(tableBase, slot * 4)
             if v == 0 { return nil }
             let bi = v - 1
@@ -474,7 +495,9 @@ public final class Lexicon {
                 return list
             }
             slot = (slot + 1) & bin.abbrHashMask
+            probes += 1
         }
+        return nil
     }
 
     /// 简拼查询（字节）：key 为声母首字母串，例如 "xx"、"zg"
@@ -492,7 +515,7 @@ public final class Lexicon {
         return mergeUser(base: baseEntries, userBuckets: userAbbrBuckets, limit: Self.abbrBucketLimit, ptr: ptr, len: len)
     }
 
-    /// 合并用户词覆盖层：用户词优先，同名词去重，按权重降序取前 N。
+    /// 合并用户词覆盖层：用户词优先，同名词去重（并保留基础词典的 bigramId），按权重降序取前 N。
     private func mergeUser(base: [LexiconEntry]?, userBuckets: [([UInt8], [LexiconEntry])], limit: Int, ptr: UnsafePointer<UInt8>, len: Int) -> [LexiconEntry]? {
         var userList: [LexiconEntry]? = nil
         for (keyBytes, list) in userBuckets where keyBytes.count == len {
@@ -501,8 +524,16 @@ public final class Lexicon {
         }
         guard let userList else { return base }
         guard let baseList = base else { return userList }
+        var baseBigramIds: [String: Int32] = [:]
+        for entry in baseList where entry.bigramId >= 0 {
+            baseBigramIds[entry.word] = entry.bigramId
+        }
         let userWords = Set(userList.map { $0.word })
-        var merged = userList
+        var merged = userList.map { entry -> LexiconEntry in
+            if entry.bigramId >= 0 { return entry }
+            guard let bid = baseBigramIds[entry.word] else { return entry }
+            return LexiconEntry(word: entry.word, pinyin: entry.pinyin, freq: entry.freq, bigramId: bid)
+        }
         merged.append(contentsOf: baseList.filter { !userWords.contains($0.word) })
         merged.sort { $0.freq > $1.freq }
         if merged.count > limit { merged = Array(merged.prefix(limit)) }
@@ -549,12 +580,15 @@ public final class Lexicon {
         guard let content = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
         var loaded = 0
         content.enumerateLines { line, _ in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { return }
             let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3,
-                  let freq = Double(parts[2]), freq > 0 else { return }
+                  let freq = Double(parts[2]), freq.isFinite, freq > 0 else { return }
             let word = String(parts[0])
             let pinyin = String(parts[1])
-            guard !word.isEmpty, !pinyin.isEmpty else { return }
+            let key = pinyin.replacingOccurrences(of: "'", with: "")
+            guard !word.isEmpty, !key.isEmpty else { return }
             // 词库重建后词频尺度会变，旧词库文件里存的绝对权重可能已经偏小；
             // 用户词一律至少拿到当前默认权重，保证学过的词仍在同音候选里排第一。
             let effective = max(freq, self.defaultUserWordFrequency())
@@ -567,8 +601,10 @@ public final class Lexicon {
     /// 记住一个用户词（权重高到足以让它在同拼音候选里排第一）。
     @discardableResult
     public func addUserWord(_ word: String, pinyin: String, freq: Double? = nil) -> Bool {
-        guard !word.isEmpty, !pinyin.isEmpty else { return false }
+        let key = pinyin.replacingOccurrences(of: "'", with: "")
+        guard !word.isEmpty, !key.isEmpty else { return false }
         let weight = freq ?? defaultUserWordFrequency()
+        guard weight.isFinite, weight > 0 else { return false }
         insertUserWord(word: word, pinyin: pinyin, freq: weight)
         return true
     }
@@ -619,23 +655,8 @@ public final class Lexicon {
     }
 
     /// 清空当前内存中的用户词（不写磁盘；需要持久化请随后调用 `saveUserDictionary`）。
+    /// 二进制与 TSV 模式都把用户词放在独立覆盖层，因此清空不会影响基础词典条目。
     public func clearUserDictionary() {
-        // TSV 模式下 buckets / abbrBuckets 含用户词混入，需要同步摘掉，避免回退到旧候选
-        if buckets != nil || abbrBuckets != nil {
-            for (word, info) in userWords {
-                let key = info.pinyin.replacingOccurrences(of: "'", with: "")
-                let chars = word.count
-                if var list = buckets?[key] {
-                    list.removeAll { $0.word == word && $0.charCount == chars }
-                    buckets?[key] = list.isEmpty ? nil : list
-                }
-                if let abbrKey = Self.abbreviationKey(forPinyin: info.pinyin, charCount: chars),
-                   var list = abbrBuckets?[abbrKey] {
-                    list.removeAll { $0.word == word }
-                    abbrBuckets?[abbrKey] = list.isEmpty ? nil : list
-                }
-            }
-        }
         userWords.removeAll()
         userBuckets.removeAll()
         userAbbrBuckets.removeAll()
@@ -654,7 +675,10 @@ public final class Lexicon {
         var skipped = 0
         for rawLine in text.split(whereSeparator: \.isNewline) {
             var line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("\u{FEFF}") { line.removeFirst() }
+            if line.hasPrefix("\u{FEFF}") {
+                line.removeFirst()
+                line = line.trimmingCharacters(in: .whitespaces)
+            }
             if line.isEmpty || line.hasPrefix("#") { continue }
             var fields = line.split(separator: "\t", omittingEmptySubsequences: false)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -665,7 +689,8 @@ public final class Lexicon {
             guard fields.count >= 2 else { skipped += 1; continue }
             let word = fields[0]
             let pinyin = fields[1].lowercased().replacingOccurrences(of: " ", with: "")
-            guard !word.isEmpty, word.count <= 16, !pinyin.isEmpty,
+            let key = pinyin.replacingOccurrences(of: "'", with: "")
+            guard !word.isEmpty, word.count <= 16, !key.isEmpty,
                   pinyin.allSatisfy({ ($0 >= "a" && $0 <= "z") || $0 == "'" }) else {
                 skipped += 1
                 continue
@@ -722,17 +747,12 @@ public final class Lexicon {
     private func insertUserWord(word: String, pinyin: String, freq: Double) {
         let key = pinyin.replacingOccurrences(of: "'", with: "")
         guard !key.isEmpty else { return }
+        if let old = userWords[word], old.pinyin != pinyin {
+            removeUserWordFromBuckets(word: word, pinyin: old.pinyin)
+        }
         let entry = LexiconEntry(word: word, pinyin: pinyin, freq: freq)
         let keyBytes = Array(key.utf8)
         mergeIntoUserBucket(&userBuckets, keyBytes: keyBytes, entry: entry, limit: Self.bucketLimit)
-        if let table = buckets {
-            var list = table[key] ?? []
-            list.removeAll { $0.word == word && $0.charCount == entry.charCount }
-            list.append(entry)
-            list.sort { $0.freq > $1.freq }
-            if list.count > Self.bucketLimit { list = Array(list.prefix(Self.bucketLimit)) }
-            buckets![key] = list
-        }
         userWords[word] = (pinyin, freq)
         maxKeyLength = max(maxKeyLength, key.count)
         maxCharCount = max(maxCharCount, entry.charCount)
@@ -741,15 +761,28 @@ public final class Lexicon {
         if let abbrKey = Self.abbreviationKey(forPinyin: pinyin, charCount: entry.charCount) {
             let abbrBytes = Array(abbrKey.utf8)
             mergeIntoUserBucket(&userAbbrBuckets, keyBytes: abbrBytes, entry: entry, limit: Self.abbrBucketLimit)
-            if let table = abbrBuckets {
-                var abbrList = table[abbrKey] ?? []
-                abbrList.removeAll { $0.word == word }
-                abbrList.append(entry)
-                abbrList.sort { $0.freq > $1.freq }
-                if abbrList.count > Self.abbrBucketLimit { abbrList = Array(abbrList.prefix(Self.abbrBucketLimit)) }
-                abbrBuckets![abbrKey] = abbrList
-            }
             maxAbbrLength = max(maxAbbrLength, abbrKey.count)
+        }
+    }
+
+    private func removeUserWordFromBuckets(word: String, pinyin: String) {
+        let oldKey = pinyin.replacingOccurrences(of: "'", with: "")
+        if !oldKey.isEmpty {
+            removeWord(word, from: &userBuckets, keyBytes: Array(oldKey.utf8))
+        }
+        if let oldAbbr = Self.abbreviationKey(forPinyin: pinyin, charCount: word.count) {
+            removeWord(word, from: &userAbbrBuckets, keyBytes: Array(oldAbbr.utf8))
+        }
+    }
+
+    private func removeWord(_ word: String, from buckets: inout [([UInt8], [LexiconEntry])], keyBytes: [UInt8]) {
+        guard let idx = buckets.firstIndex(where: { $0.0 == keyBytes }) else { return }
+        var list = buckets[idx].1
+        list.removeAll { $0.word == word }
+        if list.isEmpty {
+            buckets.remove(at: idx)
+        } else {
+            buckets[idx].1 = list
         }
     }
 

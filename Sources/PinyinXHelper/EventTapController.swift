@@ -19,6 +19,8 @@ final class EventTapController {
     private var shiftIsDown = false
     private var shiftDownAt: CFTimeInterval = 0
     private var shiftTapCandidate = false
+    private var lastShiftTapAt: CFTimeInterval = 0
+    private let shiftTapMaxDuration: CFTimeInterval = 0.35
     private let doubleShiftInterval: CFTimeInterval = 0.45
 
     var isRunning: Bool {
@@ -79,6 +81,7 @@ final class EventTapController {
         swallowedKeyCodes.removeAll()
         shiftIsDown = false
         shiftTapCandidate = false
+        lastShiftTapAt = 0
     }
 
     fileprivate func process(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -98,6 +101,7 @@ final class EventTapController {
 
         case .keyDown:
             shiftTapCandidate = false
+            lastShiftTapAt = 0
             if let nsEvent = NSEvent(cgEvent: event), onKeyDown?(nsEvent) == true {
                 swallowedKeyCodes.insert(CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode)))
                 return nil
@@ -115,26 +119,41 @@ final class EventTapController {
             let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
             let isShiftKey = keyCode == 56 || keyCode == 60
             guard isShiftKey else {
-                // 其他修饰键变化时，取消“单独按 Shift”的判定
+                // 其他修饰键变化时，取消“单独按 Shift”和双击判定
                 shiftTapCandidate = false
+                lastShiftTapAt = 0
                 return pass
             }
             let down = event.flags.contains(.maskShift)
-            if down && !shiftIsDown {
-                shiftIsDown = true
-                shiftDownAt = CACurrentMediaTime()
-                shiftTapCandidate = true
-            } else if !down && shiftIsDown {
-                shiftIsDown = false
-                let elapsed = CACurrentMediaTime() - shiftDownAt
-                let toggled = shiftTapCandidate && elapsed <= doubleShiftInterval
-                shiftTapCandidate = false
-                if toggled { onDoubleShift?() }
-            }
+            simulateShiftTransition(down: down, at: CACurrentMediaTime())
             return pass
 
         default:
             return pass
+        }
+    }
+
+    /// 处理一次 Shift 按下/抬起转换（供真实事件回调与自检共用）。
+    func simulateShiftTransition(down: Bool, at now: CFTimeInterval) {
+        if down && !shiftIsDown {
+            shiftIsDown = true
+            shiftDownAt = now
+            shiftTapCandidate = true
+        } else if !down && shiftIsDown {
+            shiftIsDown = false
+            let held = now - shiftDownAt
+            let isTap = shiftTapCandidate && held <= shiftTapMaxDuration
+            shiftTapCandidate = false
+            if isTap {
+                if lastShiftTapAt > 0 && (now - lastShiftTapAt) <= doubleShiftInterval {
+                    lastShiftTapAt = 0
+                    onDoubleShift?()
+                } else {
+                    lastShiftTapAt = now
+                }
+            } else {
+                lastShiftTapAt = 0
+            }
         }
     }
 }
