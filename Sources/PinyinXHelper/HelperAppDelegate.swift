@@ -725,7 +725,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         }
 
-        guard mode == .chinese else { return false }
+        guard mode == .chinese else {
+            // 英文直通时也记录末字符：AX 读不到前文的应用里，切回中文后紧接的标点仍能判断对
+            notePassedThrough(event)
+            return false
+        }
 
         if IsSecureEventInputEnabled() {
             cancelComposition()
@@ -799,6 +803,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 透传给前台应用的按键（数字、符号等）：更新/清空末字符记录。
     private func notePassedThrough(_ event: NSEvent) {
+        // 快捷键（复制、粘贴、撤销等）可能改变光标前内容，记录作废
+        if !event.modifierFlags.intersection([.command, .control]).isEmpty {
+            lastEmittedChar = nil
+            return
+        }
         if let chars = event.characters, chars.count == 1, let ch = chars.first,
            ch.isASCII, !ch.isNewline, ch != "\u{7F}" {
             lastEmittedChar = ch
@@ -816,6 +825,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let text = composer.session.commitToFinish(), !text.isEmpty {
             TextInjector.insert(text)
+            lastEmittedChar = text.last
         }
         refreshPanel()
     }
@@ -868,6 +878,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let composer else { return }
         if let text = composer.session.commit(globalIndex: index), !text.isEmpty {
             TextInjector.insert(text)
+            lastEmittedChar = text.last
         }
         refreshPanel()
     }

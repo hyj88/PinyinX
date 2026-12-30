@@ -1,17 +1,42 @@
 import AppKit
 import ApplicationServices
 
-/// 通过辅助功能 API 读取焦点元素中光标（选区）的屏幕矩形，供候选窗跟随定位。
+/// 通过辅助功能 API 读取焦点元素中光标（选区）的屏幕矩形与光标前文，供候选窗定位和标点判断。
 enum AccessibilityCaret {
-    static func screenRect() -> NSRect? {
+    /// 取当前焦点元素，并把 AX 通信超时压到很短：前台 App 卡住时不能让输入法跟着卡死。
+    /// 返回 nil 表示未授权、没有焦点元素，或 AX 调用失败/超时。
+    private static func focusedElement(timeout: Float) -> AXUIElement? {
         guard AXIsProcessTrusted() else { return nil }
         let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.15)
+        AXUIElementSetMessagingTimeout(system, timeout)
 
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let focusedRef else { return nil }
+              let focusedRef,
+              CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else { return nil }
         let element = focusedRef as! AXUIElement
+        // 系统级元素上的超时设置不一定作用于后续针对该 App 的调用，对元素本身再设一次
+        AXUIElementSetMessagingTimeout(element, timeout)
+        return element
+    }
+
+    /// 把 CFTypeRef 安全地当成 AXValue 读出来；类型不符时返回 nil，不做强制转换。
+    private static func cfRange(of ref: CFTypeRef) -> CFRange? {
+        guard CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(ref as! AXValue, .cfRange, &range) else { return nil }
+        return range
+    }
+
+    private static func cgRect(of ref: CFTypeRef) -> CGRect? {
+        guard CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+        var rect = CGRect.zero
+        guard AXValueGetValue(ref as! AXValue, .cgRect, &rect) else { return nil }
+        return rect
+    }
+
+    static func screenRect() -> NSRect? {
+        guard let element = focusedElement(timeout: 0.15) else { return nil }
 
         var rangeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
@@ -19,10 +44,7 @@ enum AccessibilityCaret {
 
         var boundsRef: CFTypeRef?
         guard AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, rangeRef, &boundsRef) == .success,
-              let boundsRef else { return nil }
-
-        var cgRect = CGRect.zero
-        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &cgRect) else { return nil }
+              let boundsRef, let cgRect = cgRect(of: boundsRef) else { return nil }
         guard cgRect.origin.x.isFinite, cgRect.origin.y.isFinite,
               cgRect.height.isFinite, cgRect.height > 0, cgRect.height < 400,
               cgRect.width.isFinite, abs(cgRect.width) < 4000 else { return nil }
@@ -45,20 +67,11 @@ enum AccessibilityCaret {
 
     /// 读取焦点元素中光标前一个字符。只在按标点时调用，避免影响普通输入延迟。
     static func contextBeforeCaret() -> CaretContext {
-        guard AXIsProcessTrusted() else { return .unavailable }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.05)
-
-        var focusedRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let focusedRef else { return .unavailable }
-        let element = focusedRef as! AXUIElement
+        guard let element = focusedElement(timeout: 0.05) else { return .unavailable }
 
         var rangeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
-              let rangeRef else { return .unavailable }
-        var range = CFRange()
-        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &range) else { return .unavailable }
+              let rangeRef, let range = cfRange(of: rangeRef) else { return .unavailable }
         guard range.location > 0 else { return .atStart }
 
         var prevRange = CFRange(location: range.location - 1, length: 1)
