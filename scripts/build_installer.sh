@@ -1,12 +1,12 @@
 #!/bin/bash
-# 构建「中文输入法」的 .pkg 安装包（无需开发者证书）
+# 构建「PinyinX」的 .pkg 安装包（无需开发者证书）
 # 用法：./scripts/build_installer.sh
-# 产物：dist/中文输入法-<version>.pkg
+# 产物：dist/PinyinX-<version>.pkg
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="PinyinXHelper"          # 内部可执行文件名
-BUNDLE_NAME="中文输入法"           # 用户看到的 App 名称
+BUNDLE_NAME="PinyinX"             # 用户看到的 App 名称
 BUNDLE_ID="com.pinyinx.helper"
 PKG_ID="com.pinyinx.helper.pkg"
 VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$ROOT/Resources/HelperInfo.plist")"

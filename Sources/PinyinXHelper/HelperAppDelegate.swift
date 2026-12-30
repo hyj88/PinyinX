@@ -273,6 +273,19 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !shiftOK { ok = false }
         }
 
+        // 中英文切换快捷键匹配：⌥Space 触发；单独的 Space / Ctrl+Space / ⌥⌘Space / ⌥A 都不触发
+        do {
+            let hkOK = HotKey.isModeToggle(keyCode: 49, flags: [.option])
+                && HotKey.isModeToggle(keyCode: 49, flags: [.option, .capsLock])
+                && !HotKey.isModeToggle(keyCode: 49, flags: [])
+                && !HotKey.isModeToggle(keyCode: 49, flags: [.control])
+                && !HotKey.isModeToggle(keyCode: 49, flags: [.option, .command])
+                && !HotKey.isModeToggle(keyCode: 49, flags: [.option, .shift])
+                && !HotKey.isModeToggle(keyCode: 0, flags: [.option])
+            hlog("self-test mode-toggle hotkey (⌥Space) -> \(hkOK ? "OK" : "FAIL")")
+            if !hkOK { ok = false }
+        }
+
         // 用户数据导出 / 导入回归（只动内存与临时目录，不碰真实用户词库文件）
         if let lexicon {
             lexicon.clearUserDictionary()
@@ -412,7 +425,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.toolTip = "中文输入法"
+        item.button?.toolTip = "PinyinX"
         let m = NSMenu()
         m.delegate = self
         m.autoenablesItems = false
@@ -429,7 +442,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
             .foregroundColor: color,
         ])
-        var tip = "中文输入法 · " + (mode == .chinese ? "中文输入" : "英文输入（直通）")
+        var tip = "PinyinX · " + (mode == .chinese ? "中文输入" : "英文输入（直通）")
         if !isTrusted {
             tip += " · 未授权辅助功能"
         } else if !engineReady {
@@ -469,7 +482,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         en.state = mode == .english ? .on : .off
         menu.addItem(en)
 
-        let hint = NSMenuItem(title: "双击 Shift 切换中 / 英", action: nil, keyEquivalent: "")
+        let hint = NSMenuItem(title: "切换中 / 英：⌥Space 或 双击 Shift", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
         menu.addItem(.separator())
@@ -701,7 +714,18 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 返回 true 表示消费该按键。
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        guard mode == .chinese, isTrusted, let composer else { return false }
+        guard isTrusted, let composer else { return false }
+
+        // 中 / 英切换快捷键：⌥Space（英文模式下也要能按回来，所以放在中文模式判断之前）
+        if HotKey.isModeToggle(keyCode: event.keyCode, flags: event.modifierFlags) {
+            if !event.isARepeat {
+                if composer.isComposing { finishComposition() }
+                toggleMode()
+            }
+            return true
+        }
+
+        guard mode == .chinese else { return false }
 
         if IsSecureEventInputEnabled() {
             cancelComposition()

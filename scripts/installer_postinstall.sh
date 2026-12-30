@@ -2,14 +2,16 @@
 # 安装后处理：停掉旧实例，并以当前登录用户身份启动新版本，直接弹出授权引导。
 set -u
 
-APP="/Applications/中文输入法.app"
-OLD_APP="/Applications/PinyinXHelper.app"   # 旧命名版本，安装新版本时清理掉
+APP="/Applications/PinyinX.app"
+OLD_APPS=("/Applications/中文输入法.app" "/Applications/PinyinXHelper.app")   # 旧命名版本，安装新版本时清理掉
 BUNDLE_ID="com.pinyinx.helper"
 
 # 停掉正在运行的旧版本（含旧命名路径）
 pkill -f "$APP/Contents/MacOS/PinyinXHelper" 2>/dev/null || true
-pkill -f "$OLD_APP/Contents/MacOS/PinyinXHelper" 2>/dev/null || true
-rm -rf "$OLD_APP" 2>/dev/null || true
+for old in "${OLD_APPS[@]}"; do
+    pkill -f "$old/Contents/MacOS/PinyinXHelper" 2>/dev/null || true
+    rm -rf "$old" 2>/dev/null || true
+done
 
 # 更新 LaunchServices 记录，让系统识别新安装的 App
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"

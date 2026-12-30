@@ -1,6 +1,6 @@
-# PinyinX（中文输入法）
+# PinyinX
 
-一个用纯 Swift 从零写的 macOS 拼音输入法：**全拼 + 简拼 + 词级 bigram 整句解码**，词库可重建、完全离线、不联网、零遥测。当前发布形态是菜单栏辅助 App「中文输入法」（内部名 `PinyinXHelper`），安装包在 [Releases](../../releases)。
+一个用纯 Swift 从零写的 macOS 拼音输入法：**全拼 + 简拼 + 词级 bigram 整句解码**，词库可重建、完全离线、不联网、零遥测。当前发布形态是菜单栏辅助 App「PinyinX」（内部名 `PinyinXHelper`），安装包在 [Releases](../../releases)。
 
 - 词库 50.7 万条（多源词频融合 + 人工领域词 + 字音证据加权），内置 19.4 万词对 bigram 语言模型
 - 词典 mmap 加载 **~2.4 ms**，整句解码平均 **3.8 ms/键**（p95 9.4 ms），峰值内存 ~46 MB
@@ -61,15 +61,15 @@ PinyinX 就是为这五点做的：
 - **自绘候选窗**：跟随光标，单行/多行网格（`↓` 展开），数字键选词、`←→` 移高亮
 - **自学习用户词**：选过的词自动记住，下次同音排第一；用户词默认权重随词典尺度自动兜底
 - **用户数据迁移**：菜单栏「导出用户数据 / 导入用户数据」，合并或替换，跨机器可用
-- **中英切换**：双击 Shift；英文模式下所有按键直通系统
+- **中英切换**：`⌥Space` 或双击 Shift；英文模式下所有按键直通系统（不能用 `Ctrl+Space`：它被系统「选择上一个输入源」占用）
 - **大写字母直通**：Shift+字母 / Caps Lock 直接输出 `A`，不吞键；组合中按大写键会先上屏当前候选
 - **中文标点**：空闲时直接输出全角标点，不依赖系统当前输入源；**数字后的 `.` `,` `:` `;` 保持半角**（`0.5`、`1,000`、`10:30`）
 - **完全离线**：无网络代码、无统计、无更新检查；词典与 bigram 都打进 App 包
 
 ## 安装
 
-1. 到 [Releases](../../releases) 下载 `PinyinX-0.5.1.pkg`（21 MB，内含 53 MB 词典与 bigram 模型；安装后 App 名为「中文输入法.app」）。
-2. 双击安装包，按向导安装（安装到 `/Applications/中文输入法.app`）。
+1. 到 [Releases](../../releases) 下载 `PinyinX-0.5.2.pkg`（21 MB，内含 53 MB 词典与 bigram 模型；安装后 App 名为「PinyinX.app」）。
+2. 双击安装包，按向导安装（安装到 `/Applications/PinyinX.app`）。
    - 安装包是 **ad-hoc 签名、未公证** 的，首次可能被 Gatekeeper 拦住：右键点 `.pkg` → 选「打开」；或到「系统设置 → 隐私与安全性」点「仍要打开」。
 3. 安装完成后会弹出授权提示，按 [权限说明](#权限说明重要) 决定是否允许。
 4. 菜单栏出现「中」图标后，在任意 App 里直接输入拼音即可。
@@ -93,7 +93,7 @@ PinyinX 就是为这五点做的：
 | `Backspace` | 删一个拼音字母（网格展开时先收起） |
 | `Esc` | 先收起网格，再按取消本次输入 |
 | `Shift + 字母` / Caps Lock | 直接输出大写字母，不进入拼音缓冲 |
-| 双击 `Shift` | 切换中文 / 英文模式 |
+| `⌥Space` / 双击 `Shift` | 切换中文 / 英文模式（⌥Space 在两种模式下都能按） |
 | `'` | 音节分隔符（如 `yu'shu`，输入时吞掉不显示） |
 | 标点（`, . ? !` 等） | 空闲时直接输出全角；数字后的 `.` `,` `:` `;` 保持半角（`0.5` 不会变成 `0。5`）；组合中先上屏当前候选再输出标点 |
 
@@ -109,7 +109,7 @@ PinyinX 就是为这五点做的：
 
 第一次运行会在「系统设置 → 隐私与安全性」里申请权限；macOS 27.3 还会弹一个看起来非常吓人的对话框：
 
-> 「Mac 将无法保护你的数据不被“中文输入法.app”访问」
+> 「Mac 将无法保护你的数据不被“PinyinX.app”访问」
 
 下面把**为什么需要**、**它实际上能做什么**、**不授权的后果**说清楚。
 
@@ -146,7 +146,7 @@ PinyinX 就是为这五点做的：
 
 ```bash
 # 1) 签名与权限声明：ad-hoc 签名，且没有申请任何 entitlements
-codesign -dv --entitlements - "/Applications/中文输入法.app"
+codesign -dv --entitlements - "/Applications/PinyinX.app"
 
 # 2) 源码里没有任何网络 API
 grep -rnE "URLSession|CFNetwork|Network\.|socket\(|NWConnection|http" Sources/ || echo "no network code"
@@ -164,7 +164,7 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
 本 App 本就不含任何联网代码；如果你仍然想加一道系统层面的保险，推荐用 **[LuLu](https://objective-see.org/products/lulu.html)**（Objective-See 出品的免费开源 macOS 防火墙）：
 
 1. 安装并启动 LuLu，首次运行按提示允许其安装系统扩展/网络过滤器。
-2. 第一次看到「中文输入法」发起网络连接时（正常情况不会出现），在 LuLu 弹窗里点 **Block（阻止）**，或在 LuLu 规则列表里把「中文输入法 / PinyinXHelper」设为永久阻止。
+2. 第一次看到「PinyinX」发起网络连接时（正常情况不会出现），在 LuLu 弹窗里点 **Block（阻止）**，或在 LuLu 规则列表里把「PinyinX / PinyinXHelper」设为永久阻止。
 3. 被阻止后本 App 的所有功能完全不受影响——因为它没有任何需要联网的功能。
 
 也可以用 Little Snitch、Radio Silence、AirBuddy 等任意防火墙，效果相同。这一步纯粹是给「看不见代码也不想只看承诺」的用户多一层可验证的保护。
@@ -233,7 +233,7 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
 ```bash
 # 1) 编译 + 打包 .pkg（需要 data/lexicon.bin，见下）
 swift build -c release --disable-sandbox
-./scripts/build_installer.sh          # 产物 dist/中文输入法-<版本>.pkg
+./scripts/build_installer.sh          # 产物 dist/PinyinX-<版本>.pkg
 
 # 2) 没有 lexicon.bin 时：从 Releases 下载 lexicon.bin 放到 data/，或从零重建
 #    （从零重建需要自行准备 data/raw/ 下的原始语料，见 Tools/build_lexicon.py 顶部注释）
@@ -288,10 +288,10 @@ scripts/           构建 / 打包 / 安装脚本
 
 ## 卸载
 
-1. 点菜单栏「中」→「退出 PinyinX 助手」，或 `osascript -e 'quit app "中文输入法"'`。
-2. 删除 App：`rm -rf "/Applications/中文输入法.app"`（或在「应用程序」里移到废纸篓）。
+1. 点菜单栏「中」→「退出 PinyinX 助手」，或 `osascript -e 'quit app "PinyinX"'`。
+2. 删除 App：`rm -rf "/Applications/PinyinX.app"`（或在「应用程序」里移到废纸篓）。
 3. 如需连用户词库/日志一起删：`rm -rf ~/Library/Application\ Support/PinyinX`（**先导出备份**）。
-4. 系统设置 → 隐私与安全性 → 辅助功能 / 系统与 App 保护覆盖 里移除「中文输入法」条目。
+4. 系统设置 → 隐私与安全性 → 辅助功能 / 系统与 App 保护覆盖 里移除「PinyinX」条目。
 
 ## 致谢与许可
 
