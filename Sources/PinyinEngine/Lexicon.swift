@@ -609,6 +609,16 @@ public final class Lexicon {
         return true
     }
 
+    /// 删除一个用户词（只改内存；需要持久化请随后调用 `saveUserDictionary`）。
+    /// 返回 false 表示本来就没有这个词。
+    @discardableResult
+    public func removeUserWord(_ word: String) -> Bool {
+        guard let old = userWords[word] else { return false }
+        removeUserWordFromBuckets(word: word, pinyin: old.pinyin)
+        userWords.removeValue(forKey: word)
+        return true
+    }
+
     /// 把用户词库写回磁盘（调用方保证目录可写）。
     @discardableResult
     public func saveUserDictionary(to url: URL = Lexicon.defaultUserDictionaryURL) -> Bool {

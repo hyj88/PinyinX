@@ -38,6 +38,9 @@ enum TextInjector {
 
 /// 中文模式下常用标点转全角，避免受系统当前输入源影响。
 enum Punctuation {
+    /// 出现在数字后面时保持半角的标点：0.5 / 1,000 / 10:30 / 12;34
+    static let halfWidthAfterDigit: Set<Character> = [".", ",", ":", ";"]
+
     static func map(_ ch: Character) -> String? {
         switch ch {
         case ",": return "，"
@@ -50,6 +53,17 @@ enum Punctuation {
         case ")": return "）"
         default: return nil
         }
+    }
+
+    /// 结合光标前一个字符决定实际输出的标点。
+    /// - `previous`：光标前一个字符；nil 表示未知或位于文本开头（按全角兜底）
+    /// - 前一个字符是半角数字时，`.` `,` `:` `;` 原样输出半角，避免出现「0。5」「1，000」
+    static func output(for ch: Character, previous: Character?) -> String? {
+        guard let full = map(ch) else { return nil }
+        if halfWidthAfterDigit.contains(ch), let p = previous, p.isASCII, p.isNumber {
+            return String(ch)
+        }
+        return full
     }
 
     static func fullWidth(_ text: String) -> String {

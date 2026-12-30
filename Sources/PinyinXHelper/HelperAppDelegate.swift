@@ -26,6 +26,9 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var isTrusted = false
     private var permissionPromptShown = false
     private var lastFrontmostPID: pid_t = 0
+    /// 最近一次真正落到光标处的内容的最后一个字符。
+    /// 只在 AX 读不到光标前文（部分终端 / 老应用）时作为标点判断的兜底。
+    private var lastEmittedChar: Character?
 
     // MARK: - 生命周期
 
@@ -219,6 +222,27 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hlog("self-test partial commit on punctuation -> \(partialOK ? "OK" : "FAIL")")
             if !partialOK { ok = false }
         }
+        // 数字后标点保持半角回归：0.5 / 1,000 / 10:30 不应变成 0。5 / 1，000 / 10：30
+        do {
+            struct Case { let ch: Character; let prev: Character?; let want: String? }
+            let cases: [Case] = [
+                Case(ch: ".", prev: "0", want: "."), Case(ch: ".", prev: "5", want: "."),
+                Case(ch: ",", prev: "1", want: ","), Case(ch: ":", prev: "0", want: ":"),
+                Case(ch: ";", prev: "2", want: ";"),
+                Case(ch: ".", prev: "你", want: "。"), Case(ch: ".", prev: nil, want: "。"),
+                Case(ch: ",", prev: "好", want: "，"), Case(ch: "?", prev: "0", want: "？"),
+                Case(ch: "!", prev: "0", want: "！"), Case(ch: ":", prev: "a", want: "："),
+                Case(ch: "(", prev: "0", want: "（"),
+            ]
+            var punctOK = true
+            for c in cases where Punctuation.output(for: c.ch, previous: c.prev) != c.want {
+                hlog("self-test punctuation \(c.ch) after \(c.prev.map(String.init) ?? "nil") -> \(Punctuation.output(for: c.ch, previous: c.prev) ?? "nil") expected=\(c.want ?? "nil") FAIL")
+                punctOK = false
+            }
+            hlog("self-test punctuation after-digit half-width (\(cases.count) cases) -> \(punctOK ? "OK" : "FAIL")")
+            if !punctOK { ok = false }
+        }
+
         // 小写字母仍正常进入拼音缓冲
         _ = composer.session.cancel()
         let lower = keyEvent(chars: "a", ignoring: "a", flags: [])
@@ -351,6 +375,18 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hlog("self-test loadUserDictionary skips inf/comments -> \(infOK ? "OK" : "FAIL")")
             if !infOK { ok = false }
 
+            // 删除用户词：全拼桶和简拼桶都要清干净，重复删返回 false
+            lexicon.clearUserDictionary()
+            lexicon.addUserWord("宇叔", pinyin: "yu'shu")
+            let removedOnce = lexicon.removeUserWord("宇叔")
+            let removedTwice = lexicon.removeUserWord("宇叔")
+            let removeOK = removedOnce && !removedTwice
+                && lexicon.userWordCount == 0
+                && lexicon.lookup("yushu")?.contains(where: { $0.word == "宇叔" }) != true
+                && lexicon.lookupAbbreviation("ys")?.contains(where: { $0.word == "宇叔" }) != true
+            hlog("self-test removeUserWord -> removed=\(removedOnce)/\(removedTwice) left=\(lexicon.userWordCount) \(removeOK ? "OK" : "FAIL")")
+            if !removeOK { ok = false }
+
             try? FileManager.default.removeItem(at: tmpDir)
         }
 
@@ -447,6 +483,27 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         importItem.target = self
         importItem.isEnabled = engineReady && lexicon != nil
         menu.addItem(importItem)
+
+        // 用户词库：列出学到的词，点一下就删掉（误选的垃圾词不用再去改 tsv）
+        let words = lexicon?.userWordList ?? []
+        let dictItem = NSMenuItem(title: "用户词库（\(words.count)）", action: nil, keyEquivalent: "")
+        dictItem.isEnabled = engineReady && lexicon != nil
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        if words.isEmpty {
+            let empty = NSMenuItem(title: "还没有学到新词", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            submenu.addItem(empty)
+        } else {
+            for item in words {
+                let it = NSMenuItem(title: "删除  \(item.word)   \(item.pinyin)", action: #selector(deleteUserWord(_:)), keyEquivalent: "")
+                it.target = self
+                it.representedObject = item.word
+                submenu.addItem(it)
+            }
+        }
+        dictItem.submenu = submenu
+        menu.addItem(dictItem)
         menu.addItem(.separator())
 
         let restart = NSMenuItem(title: "重启助手", action: #selector(restartHelper), keyEquivalent: "")
@@ -480,6 +537,15 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quitHelper() {
         NSApp.terminate(nil)
+    }
+
+    /// 从用户词库里删掉一个词（立即生效并落盘）。
+    @objc private func deleteUserWord(_ sender: NSMenuItem) {
+        guard let word = sender.representedObject as? String, let lexicon else { return }
+        let removed = lexicon.removeUserWord(word)
+        let saved = removed ? lexicon.saveUserDictionary(to: Lexicon.defaultUserDictionaryURL) : false
+        hlog("delete user word \"\(word)\": removed=\(removed) saved=\(saved) left=\(lexicon.userWordCount)")
+        updateStatusItem()
     }
 
     // MARK: - 用户数据导入 / 导出（迁移）
@@ -627,6 +693,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pid = app?.processIdentifier ?? 0
         guard pid != lastFrontmostPID else { return }
         lastFrontmostPID = pid
+        lastEmittedChar = nil
         cancelComposition()
     }
 
@@ -648,9 +715,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return false
         }
 
-        // 未组合时：中文标点直接映射为全角，不依赖系统当前输入源
-        if !composer.isComposing, let mapped = chinesePunctuation(for: event) {
+        // 未组合时：中文标点直接映射为全角，不依赖系统当前输入源；
+        // 数字后的 . , : ; 保持半角（0.5 / 1,000 / 10:30）
+        if !composer.isComposing, let mapped = chinesePunctuation(for: event, previous: punctuationContext()) {
             TextInjector.insert(mapped)
+            lastEmittedChar = mapped.last
             return true
         }
 
@@ -660,6 +729,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // Tab、功能键等未处理按键：先把当前高亮上屏，再放行该键
                 finishComposition()
             }
+            notePassedThrough(event)
             return false
 
         case .handled:
@@ -668,26 +738,50 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         case .commit(let text):
             TextInjector.insert(text)
+            lastEmittedChar = text.last
             refreshPanel()
             return true
 
         case .commitContinue(let text):
             TextInjector.insert(text)
+            lastEmittedChar = text.last
             refreshPanel()
             return true
 
         case .commitThenPassthrough(let text):
             // 把候选文本和紧随其后的标点合并注入，保证顺序且不受系统输入源干扰
-            let punctuation = chinesePunctuation(for: event) ?? (event.characters ?? "")
+            // 这里光标前一个字符就是刚上屏的候选文本，直接拿它的末字判断
+            let punctuation = chinesePunctuation(for: event, previous: text.last) ?? (event.characters ?? "")
             TextInjector.insert(text + punctuation)
+            lastEmittedChar = punctuation.last
             refreshPanel()
             return true
         }
     }
 
-    private func chinesePunctuation(for event: NSEvent) -> String? {
+    private func chinesePunctuation(for event: NSEvent, previous: Character?) -> String? {
         guard let chars = event.characters, chars.count == 1, let ch = chars.first else { return nil }
-        return Punctuation.map(ch)
+        return Punctuation.output(for: ch, previous: previous)
+    }
+
+    /// 标点判断用的“光标前一个字符”：优先问系统要真实前文，读不到时退回自己记录的末字符。
+    private func punctuationContext() -> Character? {
+        switch AccessibilityCaret.contextBeforeCaret() {
+        case .previous(let ch): return ch
+        case .atStart: return nil
+        case .unavailable: return lastEmittedChar
+        }
+    }
+
+    /// 透传给前台应用的按键（数字、符号等）：更新/清空末字符记录。
+    private func notePassedThrough(_ event: NSEvent) {
+        if let chars = event.characters, chars.count == 1, let ch = chars.first,
+           ch.isASCII, !ch.isNewline, ch != "\u{7F}" {
+            lastEmittedChar = ch
+        } else {
+            // 退格、方向键、回车、Tab、Esc 等：光标位置可能变化，记录作废
+            lastEmittedChar = nil
+        }
     }
 
     /// 把当前高亮候选上屏并结束组合（若仍在组合中）；用于切模式、遇到未处理按键时收尾。
