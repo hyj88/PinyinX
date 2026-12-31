@@ -43,8 +43,16 @@ if CommandLine.arguments.contains("--check-update") {
                 let name = UpdateChecker.safeFileName(release.pkgName, fallback: "PinyinX-\(release.version).pkg")
                 let dest = UpdateChecker.updatesDirectory.appendingPathComponent(name)
                 let handle = UpdateChecker.DownloadHandle()
-                let delegate = UpdateChecker.DownloadProgressDelegate { _, _ in }
-                let fileURL = try await UpdateChecker.download(pkg, to: dest, delegate: delegate, handle: handle)
+                var lastPrint: Int64 = 0
+                let fileURL = try await UpdateChecker.download(pkg, to: dest, handle: handle) { written, total in
+                    // 每变化 20% 打一行进度（CLI 日志不要太吵）
+                    let pct = total > 0 ? written * 100 / total : 0
+                    if pct >= lastPrint + 20 || written == total {
+                        lastPrint = pct
+                        let totalText = total > 0 ? UpdateChecker.formatBytes(total) : "大小未知"
+                        print("下载中 \(pct)%（\(UpdateChecker.formatBytes(written)) / \(totalText)）")
+                    }
+                }
                 let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
                 let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
                 print("已下载：\(fileURL.path)（\(UpdateChecker.formatBytes(size))）")

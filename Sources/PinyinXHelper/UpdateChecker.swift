@@ -43,6 +43,7 @@ enum UpdateChecker {
         case badResponse
         case downloadFailed(Int)
         case cancelled
+        case incomplete
         case fetchFailed(api: String, atom: String)
 
         var errorDescription: String? {
@@ -59,6 +60,8 @@ enum UpdateChecker {
                 return "下载安装包失败（HTTP \(code)）。"
             case .cancelled:
                 return "已取消下载。"
+            case .incomplete:
+                return "安装包下载不完整（网络连接中断），可重新点「下载并安装」再试。"
             case .fetchFailed(let api, let atom):
                 return "无法从 GitHub 获取版本信息。\nAPI：\(api)\n备用源：\(atom)"
             }
@@ -389,10 +392,10 @@ enum UpdateChecker {
     /// 下载句柄：让界面上的「取消下载」能真正中止正在进行的 URLSession 下载任务
     final class DownloadHandle: @unchecked Sendable {
         private let lock = NSLock()
-        private var task: URLSessionDownloadTask?
+        private var task: URLSessionTask?
         private var cancelled = false
 
-        func attach(_ task: URLSessionDownloadTask) {
+        func attach(_ task: URLSessionTask) {
             lock.lock()
             let alreadyCancelled = cancelled
             self.task = task
@@ -410,26 +413,65 @@ enum UpdateChecker {
     }
 
     /// 下载安装包到 destination，返回落地后的文件 URL；可用 handle.cancel() 中止
-    /// 网络抖动（连接被重置、超时等）自动重试一次（从头上传，GitHub 对象存储不支持续传）
+    ///
+    /// 网络不稳（连接被中间设备重置、超时）时的策略：
+    /// - 边收边写到 `<destination>.download` 临时文件，连接断了已收的字节不丢；
+    /// - 下一轮带 HTTP `Range: bytes=<已收字节>-` 续传（GitHub 对象存储支持 206）；
+    /// - 只要某一轮还在收到数据就一直续传（最多 40 轮）；连续 3 轮一个字节都没收到才放弃；
+    /// - 取消或最终失败会清理临时文件；服务端忽略 Range（返回 200）时自动从头覆盖重下。
     static func download(
         _ url: URL,
         to destination: URL,
-        delegate: URLSessionTaskDelegate?,
-        handle: DownloadHandle
+        handle: DownloadHandle,
+        onProgress: ((_ downloaded: Int64, _ total: Int64) -> Void)? = nil
     ) async throws -> URL {
-        var lastError: Error?
-        for attempt in 0..<2 {
+        let fm = FileManager.default
+        let partial = destination.appendingPathExtension("download")
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: destination.path) {
+            try? fm.removeItem(at: destination)
+        }
+
+        var lastError: Error = UpdateError.incomplete
+        var zeroProgressRounds = 0
+        for round in 0..<40 {
+            let before = fm.fileExists(atPath: partial.path) ? fileSize(partial) : 0
             do {
-                return try await downloadOnce(url, to: destination, delegate: delegate, handle: handle)
+                let outcome = try await downloadRound(url, partial: partial, startOffset: before, handle: handle, onProgress: onProgress)
+                switch outcome {
+                case .complete:
+                    if fm.fileExists(atPath: destination.path) {
+                        try? fm.removeItem(at: destination)
+                    }
+                    try fm.moveItem(at: partial, to: destination)
+                    return destination
+                case .incomplete:
+                    lastError = UpdateError.incomplete
+                }
             } catch UpdateError.cancelled {
+                try? fm.removeItem(at: partial)
                 throw UpdateError.cancelled
             } catch {
                 lastError = error
-                if attempt == 0, isTransientNetworkError(error) { continue }
-                throw error
+                if !isTransientNetworkError(error) {
+                    try? fm.removeItem(at: partial)
+                    throw error
+                }
+            }
+
+            let after = fm.fileExists(atPath: partial.path) ? fileSize(partial) : 0
+            if after > before {
+                zeroProgressRounds = 0
+            } else {
+                zeroProgressRounds += 1
+                if zeroProgressRounds >= 3 { break }
+            }
+            if round < 39 {
+                try await Task.sleep(nanoseconds: 400_000_000)
             }
         }
-        throw lastError ?? UpdateError.badResponse
+        try? fm.removeItem(at: partial)
+        throw lastError
     }
 
     /// 可重试的网络抖动错误（离线、取消不重试）
@@ -443,60 +485,195 @@ enum UpdateChecker {
         }
     }
 
-    private static func downloadOnce(
+    private enum DownloadOutcome {
+        case complete
+        case incomplete
+    }
+
+    private static func fileSize(_ url: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// 单轮下载：从 startOffset 起（0 = 从头），数据一边到一边追加写 partial
+    private static func downloadRound(
         _ url: URL,
-        to destination: URL,
-        delegate: URLSessionTaskDelegate?,
-        handle: DownloadHandle
-    ) async throws -> URL {
+        partial: URL,
+        startOffset: Int64,
+        handle: DownloadHandle,
+        onProgress: ((Int64, Int64) -> Void)?
+    ) async throws -> DownloadOutcome {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 900
+        let delegate = StreamDownloadDelegate(partial: partial, requestedOffset: startOffset, onProgress: onProgress)
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-        let request = makeRequest(url, timeout: 60)
 
-        let (staged, response): (URL, URLResponse) = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(URL, URLResponse), Error>) in
-                let task = session.downloadTask(with: request) { location, resp, err in
-                    if let err {
-                        let code = (err as? URLError)?.code
-                        continuation.resume(throwing: code == .cancelled ? UpdateError.cancelled : err)
-                        return
-                    }
-                    guard let location, let resp else {
-                        continuation.resume(throwing: UpdateError.badResponse)
-                        return
-                    }
-                    // 系统给的临时文件在回调返回后会被删掉，先挪到自己的临时文件
-                    let staging = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("pinyinx-update-\(UUID().uuidString).pkg")
-                    do {
-                        try FileManager.default.moveItem(at: location, to: staging)
-                    } catch {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-                    continuation.resume(returning: (staging, resp))
-                }
-                handle.attach(task)
+        var request = makeRequest(url, timeout: 60)
+        if startOffset > 0 {
+            request.setValue("bytes=\(startOffset)-", forHTTPHeaderField: "Range")
+        }
+        let task = session.dataTask(with: request)
+        handle.attach(task)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DownloadOutcome, Error>) in
+                delegate.start(task: task, continuation: continuation)
                 task.resume()
             }
         } onCancel: {
             handle.cancel()
         }
+    }
 
-        defer { try? FileManager.default.removeItem(at: staged) }
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw UpdateError.downloadFailed(http.statusCode)
+    /// 流式下载代理：把 dataTask 收到的数据直接写进临时文件，断线时已收字节得以保留
+    private final class StreamDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let partial: URL
+        private let requestedOffset: Int64
+        private let onProgress: ((Int64, Int64) -> Void)?
+        private let fm = FileManager.default
+        private var fileHandle: FileHandle?
+        private var baseOffset: Int64 = 0
+        private var received: Int64 = 0
+        private var expectedTotal: Int64 = -1
+        private var statusCode = 0
+        private var continuation: CheckedContinuation<DownloadOutcome, Error>?
+        private var task: URLSessionDataTask?
+        private var didFinish = false
+
+        init(partial: URL, requestedOffset: Int64, onProgress: ((Int64, Int64) -> Void)?) {
+            self.partial = partial
+            self.requestedOffset = requestedOffset
+            self.onProgress = onProgress
         }
-        let fm = FileManager.default
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) {
-            try fm.removeItem(at: destination)
+
+        func start(task: URLSessionDataTask, continuation: CheckedContinuation<DownloadOutcome, Error>) {
+            self.task = task
+            self.continuation = continuation
         }
-        try fm.moveItem(at: staged, to: destination)
-        return destination
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let http = response as? HTTPURLResponse else {
+                completionHandler(.cancel)
+                finish(.failure(UpdateError.badResponse))
+                return
+            }
+            statusCode = http.statusCode
+            if statusCode == 416 {
+                // 本地残留的临时文件不被服务端接受（比如比远端还大）：删掉，下一轮从头下
+                try? fm.removeItem(at: partial)
+                completionHandler(.cancel)
+                finish(.success(.incomplete))
+                return
+            }
+            guard statusCode == 200 || statusCode == 206 else {
+                completionHandler(.cancel)
+                finish(.failure(UpdateError.downloadFailed(statusCode)))
+                return
+            }
+
+            // 解析 206 响应里的 Content-Range: bytes <start>-<end>/<total>
+            var rangeStart: Int64 = 0
+            var rangeTotal: Int64 = -1
+            if let contentRange = http.value(forHTTPHeaderField: "Content-Range") {
+                let fields = contentRange.components(separatedBy: " ")
+                if fields.count == 2 {
+                    let spanAndTotal = fields[1].components(separatedBy: "/")
+                    if spanAndTotal.count == 2 {
+                        let span = spanAndTotal[0].components(separatedBy: "-")
+                        if let s = span.first.flatMap({ Int64($0.trimmingCharacters(in: .whitespaces)) }) {
+                            rangeStart = s
+                        }
+                        if let t = Int64(spanAndTotal[1].trimmingCharacters(in: .whitespaces)) {
+                            rangeTotal = t
+                        }
+                    }
+                }
+            }
+
+            let isFullResponse = (statusCode == 200) || (rangeStart == 0)
+            if isFullResponse {
+                // 服务端忽略 Range 或本来就该从头下：清空临时文件，从 0 写
+                baseOffset = 0
+                expectedTotal = http.expectedContentLength
+                do {
+                    if fm.fileExists(atPath: partial.path) {
+                        try fm.removeItem(at: partial)
+                    }
+                    guard fm.createFile(atPath: partial.path, contents: nil) else {
+                        completionHandler(.cancel)
+                        finish(.failure(UpdateError.incomplete))
+                        return
+                    }
+                    fileHandle = try FileHandle(forWritingTo: partial)
+                } catch {
+                    completionHandler(.cancel)
+                    finish(.failure(error))
+                    return
+                }
+            } else if rangeStart == requestedOffset {
+                // 正常续传：接着已有文件往后写
+                baseOffset = requestedOffset
+                expectedTotal = rangeTotal
+                guard fm.fileExists(atPath: partial.path), let handle = try? FileHandle(forWritingTo: partial) else {
+                    completionHandler(.cancel)
+                    finish(.success(.incomplete))
+                    return
+                }
+                try? handle.seekToEnd()
+                fileHandle = handle
+            } else {
+                // 返回的区间不是我们要的起点：放弃这一轮
+                completionHandler(.cancel)
+                finish(.success(.incomplete))
+                return
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard let fileHandle else { return }
+            do {
+                try fileHandle.write(contentsOf: data)
+            } catch {
+                task?.cancel()
+                finish(.failure(error))
+                return
+            }
+            received += Int64(data.count)
+            onProgress?(baseOffset + received, expectedTotal)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            try? fileHandle?.close()
+            fileHandle = nil
+            if let error {
+                if let urlError = error as? URLError, urlError.code == .cancelled {
+                    finish(.failure(UpdateError.cancelled))
+                } else {
+                    finish(.failure(error))
+                }
+                return
+            }
+            if expectedTotal > 0 {
+                finish(.success(baseOffset + received >= expectedTotal ? .complete : .incomplete))
+            } else {
+                finish(.success(received > 0 ? .complete : .incomplete))
+            }
+        }
+
+        private func finish(_ result: Result<DownloadOutcome, Error>) {
+            guard !didFinish else { return }
+            didFinish = true
+            guard let continuation else { return }
+            self.continuation = nil
+            continuation.resume(with: result)
+        }
     }
 
     /// 下载保存的本地文件名（去掉路径成分，防目录穿越）

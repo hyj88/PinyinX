@@ -888,12 +888,12 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         progress.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        let downloadDelegate = UpdateChecker.DownloadProgressDelegate { [weak progress] written, expected in
+        let onProgress: (Int64, Int64) -> Void = { [weak progress] written, expected in
             DispatchQueue.main.async {
                 guard let progress else { return }
                 if expected > 0 {
                     progress.bar.isIndeterminate = false
-                    progress.bar.doubleValue = Double(written) / Double(expected) * 100.0
+                    progress.bar.doubleValue = min(100.0, Double(written) / Double(expected) * 100.0)
                     progress.label.stringValue = "已下载 \(UpdateChecker.formatBytes(written)) / \(UpdateChecker.formatBytes(expected))"
                 } else {
                     progress.bar.isIndeterminate = true
@@ -910,7 +910,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.refreshUpdateMenuItem()
             }
             do {
-                let fileURL = try await UpdateChecker.download(pkgURL, to: destination, delegate: downloadDelegate, handle: handle)
+                let fileURL = try await UpdateChecker.download(pkgURL, to: destination, handle: handle, onProgress: onProgress)
                 progress.window.orderOut(nil)
                 hlog("update download done: \(fileURL.path)")
                 NSWorkspace.shared.open(fileURL)
