@@ -29,6 +29,10 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 最近一次真正落到光标处的内容的最后一个字符。
     /// 只在 AX 读不到光标前文（部分终端 / 老应用）时作为标点判断的兜底。
     private var lastEmittedChar: Character?
+    /// 检查更新 / 下载安装包的状态（防止重复点击、菜单显示进度）
+    private var updateCheckInProgress = false
+    private var updateDownloadInProgress = false
+    private var updateDownloadHandle: UpdateChecker.DownloadHandle?
 
     // MARK: - 生命周期
 
@@ -502,6 +506,89 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !(tsvClearOK && dynMaxOK) { ok = false }
         }
 
+        // 检查更新：版本比较 / Release JSON 解析 / 说明清洗（纯本地，不联网）
+        let versionCases: [(candidate: String, current: String, expectNewer: Bool)] = [
+            ("0.6.1", "0.6.0", true),
+            ("v0.6.1", "0.6.0", true),
+            ("0.6.0", "0.6.0", false),
+            ("0.10.0", "0.9.9", true),
+            ("0.6.0", "0.6.1", false),
+            ("1.0", "0.9.9", true),
+            ("0.6.0", "0.6", false),
+            ("0.6.1-beta.1", "0.6.0", true),
+        ]
+        var versionOK = true
+        for item in versionCases {
+            let got = UpdateChecker.isNewer(item.candidate, than: item.current)
+            if got != item.expectNewer {
+                versionOK = false
+                hlog("self-test update version \(item.candidate) > \(item.current) -> \(got) expected \(item.expectNewer)")
+            }
+        }
+        let sampleJSON = """
+        {"tag_name":"v0.9.0","name":"PinyinX 0.9.0","body":"### 改动\\n- **检查更新**：从 GitHub 下载安装包\\n\\n\\n- `v` 符号模式","html_url":"https://github.com/hyj88/PinyinX/releases/tag/v0.9.0","assets":[{"name":"lexicon.bin","browser_download_url":"https://example.com/lexicon.bin","size":57303592},{"name":"PinyinX-0.9.0.pkg","browser_download_url":"https://github.com/hyj88/PinyinX/releases/download/v0.9.0/PinyinX-0.9.0.pkg","size":23554768}]}
+        """
+        let parsed = try? UpdateChecker.parseLatestRelease(Data(sampleJSON.utf8))
+        let notes = UpdateChecker.plainNotes(from: parsed?.notes ?? "", maxLength: 900)
+        let parseOK = parsed?.version == "0.9.0"
+            && parsed?.tag == "v0.9.0"
+            && parsed?.pkgURL?.lastPathComponent == "PinyinX-0.9.0.pkg"
+            && parsed?.pkgSize == 23554768
+            && parsed?.htmlURL.absoluteString.hasSuffix("/v0.9.0") == true
+            && notes.contains("• 检查更新：从 GitHub 下载安装包")
+            && notes.contains("• v 符号模式")
+            && !notes.contains("**") && !notes.contains("`") && !notes.contains("#")
+        // 没有 .pkg 附件的 Release：pkgURL 应为 nil（界面据此只给「打开发布页」）
+        let noAssetJSON = #"{"tag_name":"v1.0.0","body":"","html_url":"https://github.com/hyj88/PinyinX/releases/tag/v1.0.0","assets":[{"name":"lexicon.bin","browser_download_url":"https://example.com/lexicon.bin","size":1}]}"#
+        let noAsset = try? UpdateChecker.parseLatestRelease(Data(noAssetJSON.utf8))
+        let noAssetOK = noAsset?.version == "1.0.0" && noAsset?.pkgURL == nil
+        // 截断与文件名清洗
+        let longNotes = UpdateChecker.plainNotes(from: String(repeating: "很长", count: 600), maxLength: 900)
+        let miscOK = longNotes.count <= 901 && longNotes.hasSuffix("…")
+            && UpdateChecker.safeFileName("../../evil.pkg", fallback: "x.pkg") == "evil.pkg"
+            && UpdateChecker.safeFileName(nil, fallback: "x.pkg") == "x.pkg"
+
+        // 备用源 releases.atom 解析（真实 GitHub 返回结构）+ HTML 说明清洗
+        let sampleAtom = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+          <id>tag:github.com,2008:https://github.com/hyj88/PinyinX/releases</id>
+          <title>Release notes from PinyinX</title>
+          <entry>
+            <id>tag:github.com,2008:Repository/1516469686/v0.7.2</id>
+            <updated>2026-12-31T06:56:22Z</updated>
+            <link rel="alternate" type="text/html" href="https://github.com/hyj88/PinyinX/releases/tag/v0.7.2"/>
+            <title>PinyinX 0.7.2</title>
+            <content type="html">&lt;h2&gt;PinyinX 0.7.2&lt;/h2&gt;
+        &lt;h3&gt;改动&lt;/h3&gt;
+        &lt;ul&gt;
+        &lt;li&gt;&lt;strong&gt;检查更新&lt;/strong&gt;：敲 &lt;code&gt;v&lt;/code&gt; 符号模式更稳&lt;/li&gt;
+        &lt;li&gt;修复 &amp;amp; 清理小问题&lt;/li&gt;
+        &lt;/ul&gt;</content>
+          </entry>
+          <entry>
+            <id>tag:github.com,2008:Repository/1516469686/v0.7.1</id>
+            <link rel="alternate" type="text/html" href="https://github.com/hyj88/PinyinX/releases/tag/v0.7.1"/>
+            <title>旧版本</title>
+            <content type="html">&lt;p&gt;不应该被选中&lt;/p&gt;</content>
+          </entry>
+        </feed>
+        """
+        let atomInfo = try? UpdateChecker.parseAtomFeed(Data(sampleAtom.utf8))
+        let atomPlain = UpdateChecker.plainNotes(from: atomInfo?.notes ?? "", maxLength: 800)
+        let atomOK = atomInfo?.version == "0.7.2"
+            && atomInfo?.tag == "v0.7.2"
+            && atomInfo?.name == "PinyinX 0.7.2"
+            && atomInfo?.htmlURL.absoluteString.hasSuffix("/releases/tag/v0.7.2") == true
+            && atomInfo?.pkgURL == nil
+            && UpdateChecker.htmlToPlain("<p>A &amp; B<br>第二行</p><ul><li>项目 &lt;1&gt;</li></ul>").contains("A & B")
+            && atomPlain.contains("• 检查更新：敲 v 符号模式更稳")
+            && atomPlain.contains("• 修复 & 清理小问题")
+            && !atomPlain.contains("旧版本")
+            && !atomPlain.contains("<")
+        hlog("self-test update versions=\(versionOK ? "OK" : "FAIL") apiParse=\(parseOK ? "OK" : "FAIL") noAsset=\(noAssetOK ? "OK" : "FAIL") atom=\(atomOK ? "OK" : "FAIL") misc=\(miscOK ? "OK" : "FAIL")")
+        if !versionOK || !parseOK || !noAssetOK || !atomOK || !miscOK { ok = false }
+
         hlog("self-test \(ok ? "PASS" : "FAIL")")
         exit(ok ? 0 : 1)
     }
@@ -623,6 +710,21 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restart.target = self
         menu.addItem(restart)
 
+        // 检查更新：手动触发，只访问 GitHub Releases，不自动检查
+        let updateTitle: String
+        if updateCheckInProgress {
+            updateTitle = "正在检查更新…"
+        } else if updateDownloadInProgress {
+            updateTitle = "正在下载更新…"
+        } else {
+            updateTitle = "检查更新…（当前 \(UpdateChecker.currentVersion)）"
+        }
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        updateItem.isEnabled = !updateCheckInProgress && !updateDownloadInProgress
+        menu.addItem(updateItem)
+        menu.addItem(.separator())
+
         let quit = NSMenuItem(title: "退出 PinyinX 助手", action: #selector(quitHelper), keyEquivalent: "")
         quit.target = self
         menu.addItem(quit)
@@ -675,7 +777,218 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.messageText = title
         alert.informativeText = detail
         alert.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
+    }
+
+    // MARK: - 检查更新（从 GitHub Releases 读取并下载）
+
+    @objc private func checkForUpdates() {
+        guard !updateCheckInProgress, !updateDownloadInProgress else { return }
+        updateCheckInProgress = true
+        refreshUpdateMenuItem()
+        let current = UpdateChecker.currentVersion
+        hlog("check for updates: current=\(current)")
+        Task { @MainActor in
+            defer {
+                self.updateCheckInProgress = false
+                self.refreshUpdateMenuItem()
+            }
+            do {
+                let release = try await UpdateChecker.fetchLatest()
+                hlog("check for updates: latest=\(release.version) pkg=\(release.pkgURL?.lastPathComponent ?? "nil")")
+                if UpdateChecker.isNewer(release.version, than: current) {
+                    self.presentUpdate(release, current: current)
+                } else {
+                    self.showInfo("已是最新版本", "当前版本 \(current) 已是最新。\nGitHub 上最新的正式版本是 \(release.version)。")
+                }
+            } catch {
+                hlog("check for updates failed: \(error.localizedDescription)")
+                let alert = NSAlert()
+                alert.messageText = "检查更新失败"
+                alert.informativeText = "\(error.localizedDescription)\n\n当前版本 \(current)。\n可以手动打开 GitHub Releases 页面查看或下载。"
+                alert.addButton(withTitle: "打开发布页")
+                alert.addButton(withTitle: "好")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(UpdateChecker.releasesPageURL)
+                }
+            }
+        }
+    }
+
+    /// 菜单开着时同步「检查更新…」条目的标题与可用状态
+    private func refreshUpdateMenuItem() {
+        guard let menu else { return }
+        for item in menu.items where item.action == #selector(checkForUpdates) {
+            if updateCheckInProgress {
+                item.title = "正在检查更新…"
+            } else if updateDownloadInProgress {
+                item.title = "正在下载更新…"
+            } else {
+                item.title = "检查更新…（当前 \(UpdateChecker.currentVersion)）"
+            }
+            item.isEnabled = !updateCheckInProgress && !updateDownloadInProgress
+        }
+    }
+
+    /// 发现新版本：展示改动说明，用户选择「下载并安装」或「打开发布页」
+    private func presentUpdate(_ release: UpdateChecker.ReleaseInfo, current: String) {
+        let alert = NSAlert()
+        alert.messageText = "发现新版本 \(release.version)"
+        var text = "当前版本 \(current) → 最新版本 \(release.version)\n"
+        if let pkg = release.pkgURL, let size = release.pkgSize {
+            text += "安装包：\(UpdateChecker.safeFileName(release.pkgName, fallback: pkg.lastPathComponent))（\(UpdateChecker.formatBytes(size))）\n"
+        }
+        let notes = UpdateChecker.plainNotes(from: release.notes, maxLength: 800)
+        if !notes.isEmpty {
+            text += "\n\(notes)"
+        }
+        text += "\n\n（下载自本项目 GitHub Releases，完整说明见发布页）"
+        alert.informativeText = text
+
+        if release.pkgURL != nil {
+            alert.addButton(withTitle: "下载并安装")
+            alert.addButton(withTitle: "打开发布页")
+            alert.addButton(withTitle: "稍后")
+        } else {
+            alert.addButton(withTitle: "打开发布页")
+            alert.addButton(withTitle: "稍后")
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if release.pkgURL != nil {
+            switch response {
+            case .alertFirstButtonReturn:
+                downloadAndOpen(release)
+            case .alertSecondButtonReturn:
+                NSWorkspace.shared.open(release.htmlURL)
+            default:
+                break
+            }
+        } else if response == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(release.htmlURL)
+        }
+    }
+
+    /// 下载 .pkg 到缓存目录，完成后用系统「安装器」打开
+    private func downloadAndOpen(_ release: UpdateChecker.ReleaseInfo) {
+        guard let pkgURL = release.pkgURL else { return }
+        updateDownloadInProgress = true
+        refreshUpdateMenuItem()
+
+        let fileName = UpdateChecker.safeFileName(release.pkgName, fallback: "PinyinX-\(release.version).pkg")
+        let destination = UpdateChecker.updatesDirectory.appendingPathComponent(fileName)
+        let handle = UpdateChecker.DownloadHandle()
+        updateDownloadHandle = handle
+        hlog("update download start: \(pkgURL.absoluteString) -> \(destination.path)")
+
+        let progress = makeUpdateProgressWindow(title: "正在下载 PinyinX \(release.version)")
+        progress.window.center()
+        progress.window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let downloadDelegate = UpdateChecker.DownloadProgressDelegate { [weak progress] written, expected in
+            DispatchQueue.main.async {
+                guard let progress else { return }
+                if expected > 0 {
+                    progress.bar.isIndeterminate = false
+                    progress.bar.doubleValue = Double(written) / Double(expected) * 100.0
+                    progress.label.stringValue = "已下载 \(UpdateChecker.formatBytes(written)) / \(UpdateChecker.formatBytes(expected))"
+                } else {
+                    progress.bar.isIndeterminate = true
+                    progress.label.stringValue = "已下载 \(UpdateChecker.formatBytes(written))"
+                }
+                progress.cancelButton.isEnabled = true
+            }
+        }
+
+        Task { @MainActor in
+            defer {
+                self.updateDownloadInProgress = false
+                self.updateDownloadHandle = nil
+                self.refreshUpdateMenuItem()
+            }
+            do {
+                let fileURL = try await UpdateChecker.download(pkgURL, to: destination, delegate: downloadDelegate, handle: handle)
+                progress.window.orderOut(nil)
+                hlog("update download done: \(fileURL.path)")
+                NSWorkspace.shared.open(fileURL)
+                self.showInfo("安装包已下载", "PinyinX \(release.version) 安装包已保存到：\n\(fileURL.path)\n\n已在「安装器」里打开，按提示点「继续」安装即可。\n安装完成后点菜单栏「重启助手」，或重新打开 PinyinX。")
+            } catch UpdateChecker.UpdateError.cancelled {
+                progress.window.orderOut(nil)
+                hlog("update download cancelled by user")
+            } catch {
+                progress.window.orderOut(nil)
+                hlog("update download failed: \(error.localizedDescription)")
+                let alert = NSAlert()
+                alert.messageText = "下载安装包失败"
+                alert.informativeText = "\(error.localizedDescription)\n\n可以到 Release 页面手动下载：\n\(release.htmlURL.absoluteString)"
+                alert.addButton(withTitle: "打开发布页")
+                alert.addButton(withTitle: "好")
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+            }
+        }
+    }
+
+    private final class UpdateProgressBox {
+        let window: NSWindow
+        let label: NSTextField
+        let bar: NSProgressIndicator
+        let cancelButton: NSButton
+
+        init(window: NSWindow, label: NSTextField, bar: NSProgressIndicator, cancelButton: NSButton) {
+            self.window = window
+            self.label = label
+            self.bar = bar
+            self.cancelButton = cancelButton
+        }
+    }
+
+    /// 下载进度小窗（标题、进度条、已下载/总大小、取消按钮）
+    private func makeUpdateProgressWindow(title: String) -> UpdateProgressBox {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 108),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 108))
+        let label = NSTextField(labelWithString: "正在连接 GitHub…")
+        label.frame = NSRect(x: 20, y: 70, width: 340, height: 18)
+        label.font = NSFont.systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        content.addSubview(label)
+
+        let bar = NSProgressIndicator(frame: NSRect(x: 20, y: 42, width: 340, height: 18))
+        bar.style = .bar
+        bar.isIndeterminate = false
+        bar.minValue = 0
+        bar.maxValue = 100
+        bar.doubleValue = 0
+        content.addSubview(bar)
+
+        let cancelButton = NSButton(title: "取消下载", target: self, action: #selector(cancelUpdateDownload))
+        cancelButton.bezelStyle = .rounded
+        cancelButton.frame = NSRect(x: 280, y: 8, width: 80, height: 28)
+        cancelButton.isEnabled = false
+        content.addSubview(cancelButton)
+
+        window.contentView = content
+        return UpdateProgressBox(window: window, label: label, bar: bar, cancelButton: cancelButton)
+    }
+
+    @objc private func cancelUpdateDownload() {
+        guard let handle = updateDownloadHandle else { return }
+        hlog("update download cancel requested")
+        handle.cancel()
     }
 
     @objc private func exportUserData() {
