@@ -1,241 +1,1030 @@
-﻿# 选词评测集：pinyin<TAB>期望<TAB>判定方式
+# PinyinX 评测集（1000 条）：pinyin<TAB>期望<TAB>判定方式<TAB>分类
 #   期望可用 | 分隔多个可接受答案（同音异形都算对）
-#   top1：第一个候选是期望之一
-#   top5：期望之一出现在前 5 个候选
-#   any：期望出现在全部候选（或分段候选）中
-# 以 # 开头的行为注释。
-#
-# --- 单音节常用字 ---
-shi	是	top1
-de	的	top1
-le	了	top1
-wo	我	top1
-ni	你	top1
-ta	他	top1
-zai	在	top1
-you	有	top1
-zhe	这	top1
-yi	一	top1
-bu	不	top1
-ren	人	top1
-shuo	说	top1
-yao	要	top1
-hui	会	top1
-neng	能	top1
-qu	去	top1
-lai	来	top1
-kan	看	top1
-hao	好	top1
-xiang	想	top1
-xia	下	top1
-duo	多	top1
-shao	少	top1
-tian	天	top1
-nian	年	top1
-yue	月	top1
-ri	日	top1
-zhong	中	top1
-yu	宇	any
-#
-# --- 高频词与日常词 ---
-nihao	你好	top1
-xiexie	谢谢	top1
-zhongguo	中国	top1
-beijing	北京	top1
-shanghai	上海	top1
-gongyuan	公园	top1
-fangan	方案	top1
-yinhang	银行	top1
-chongqing	重庆	top1
-zhangda	长大	top1
-weixin	微信	top1
-pengyouquan	朋友圈	top1
-gongzhonghao	公众号	top1
-duanshipin	短视频	top1
-zhibojian	直播间	top1
-waimai	外卖	top1
-kuaidi	快递	top1
-shouji	手机	top1
-diannao	电脑	top1
-weibo	微博	top1
-zhifubao	支付宝	top1
-gongsi	公司	top1
-laoban	老板	top1
-tongshi	同事	top5
-jiaban	加班	top1
-jiehun	结婚	top1
-pengyou	朋友	top1
-jiaren	家人	top1
-haizi	孩子	top1
-fumu	父母	top1
-xihuan	喜欢	top1
-juede	觉得	top1
-zhidao	知道	top1
-shijian	时间	top1
-difang	地方	top1
-dongxi	东西	top1
-shiqing	事情	top1
-wenti	问题	top1
-yisi	意思	top1
-banfa	办法	top1
-zenmeyang	怎么样	top1
-weishenme	为什么	top1
-keyi	可以	top1
-yinggai	应该	top1
-xuyao	需要	top1
-keneng	可能	top1
-yiding	一定	top1
-yijing	已经	top1
-haishi	还是	top1
-danshi	但是	top1
-yinwei	因为	top1
-suoyi	所以	top1
-ranhou	然后	top1
-ruguo	如果	top1
-xianzai	现在	top1
-jintian	今天	top1
-mingtian	明天	top1
-zuotian	昨天	top1
-pingguo	苹果	top1
-kafei	咖啡	top1
-fandian	饭店	top1
-jiudian	酒店	top1
-jichang	机场	top1
-lvxing	旅行	top1
-xiaoshuo	小说	top1
-dianying	电影	top1
-dianshi	电视	top1
-yinyue	音乐	top1
-youxi	游戏	top1
-gupiao	股票	top1
-jijin	基金	top1
-jingji	经济	top1
-wenhua	文化	top1
-jiaoyu	教育	top1
-keji	科技	top1
-yiliao	医疗	top1
-jiankang	健康	top1
-yundong	运动	top1
-lvyou	旅游	top1
-meishi	美食	top5
-#
-# --- 短剧 / 网文领域 ---
-duanju	短剧	top1
-weiduanju	微短剧	top1
-bazong	霸总	top1
-zhuixu	赘婿	top1
-nvzhu	女主	top1
-nanzhu	男主	top1
-chongsheng	重生	top1
-fupan	复盘	top1
-zhisun	止损	top1
-tianquan	填权	top1
-zhangting	涨停	top1
-dieting	跌停	top1
-longhubang	龙虎榜	top1
-cangwei	仓位	top1
-fenhong	分红	top1
-beixiangzijin	北向资金	top1
-daoyan	导演	top1
-bianju	编剧	top1
-juben	剧本	top1
-dagang	大纲	top1
-fenjing	分镜	top1
-taici	台词	top1
-shaqing	杀青	top1
-kaiji	开机	top1
-shangxian	上线	top1
-guangdian	广电	top1
-shenbao	申报	top1
-beian	备案	top1
-shenhe	审核	top1
-xiangmu	项目	top1
-touliu	投流	top1
-chongzhi	充值	top1
-jiesuo	解锁	top1
-#
-# --- 电商 / 办公 ---
-zhibo	直播	top1
-daihuo	带货	top1
-xuanpin	选品	top1
-kefu	客服	top1
-shouhou	售后	top1
-tuikuan	退款	top1
-youhuiquan	优惠券	top1
-manjian	满减	top1
-xiadan	下单	top1
-fahuo	发货	top1
-wuliu	物流	top1
-dingdan	订单	top1
-zhuanhualv	转化率	top1
-fugou	复购	top1
-qingjia	请假	top1
-tiaoxiu	调休	top1
-baoxiao	报销	top1
-fapiao	发票	top1
-hetong	合同	top1
-jiafang	甲方	top1
-duiqi	对齐	top1
-luodi	落地	top1
-zhuashou	抓手	top1
-funeng	赋能	top1
-neijuan	内卷	top1
-tangping	躺平	top1
-bailan	摆烂	top1
-dagongren	打工人	top1
-moyu	摸鱼	top1
-saoma	扫码	top1
-erweima	二维码	top1
-xiaochengxu	小程序	top1
-shipinhao	视频号	top1
-hongbao	红包	top1
-biaoqingbao	表情包	top1
-liaotian	聊天	top1
-dache	打车	top1
-chongdianbao	充电宝	top1
-resou	热搜	top1
-huati	话题	top1
-pinglun	评论	top1
-dianzan	点赞	top1
-zhuanfa	转发	top1
-shoucang	收藏	top1
-guanzhu	关注	top1
-fensi	粉丝	top1
-danmu	弹幕	top1
-ceping	测评	top1
-gonglve	攻略	top1
-zhongcao	种草	top1
-douyin	抖音	top1
-kuaishou	快手	top1
-xiaohongshu	小红书	top1
-taobao	淘宝	top1
-tianmao	天猫	top1
-jingdong	京东	top1
-pinduoduo	拼多多	top1
-meituan	美团	top1
-zhihu	知乎	top1
-douban	豆瓣	top1
-dingding	钉钉	top1
-feishu	飞书	top1
-#
-# --- 长句 ---
-zheshiyigeceshi	这是一个测试	top1
-mingtianqugongyuanwan	明天去公园玩	top1
-woyaoxuexipinyin	我要学习拼音	top1
-jintiantianqizhenbucuo	今天天气真不错	top1
-woxihuannidexiaolian	我喜欢你的笑脸	top1
-qingniyongyouxiangfabiaowenzhang	请你用邮箱发表文章	top1
-rengongzhinengzhengzaigaibianwomen	人工智能正在改变我们	top1
-womenyiqiquchifanba	我们一起去吃饭吧	top1
-nizhidaowozaixiangshenme	你知道我在想什么	top1
-bangwochayixia	帮我查一下	top1
-zuijindetianqizhenbucuo	最近的天气真不错	top1
-tashuomingtianyaolai	他说明天要来	top1
-zhegejiageyoumeiyouyouhui	这个价格有没有优惠	top1
-wozaidengyigezhongyaodeyoujian	我在等一个重要的邮件	top1
-zhegedingdanmingtianfahuo	这个订单明天发货	top1
-jintianshoupanzhangtingle	今天收盘涨停了	top1
-qingnitijiaoyixiafapiao	请你提交一下发票	top1
-wozaijiaxiuxi	我在家休息	top1
-zhegegupiaokanqilaibucuo	这个股票看起来不错	top1
-wanshangyiqichifan	晚上一起吃饭	top1
+#   top1：第一个候选是期望之一；top5：期望之一出现在前 5 个候选；any：任意候选中出现
+#   分类：基础·单字 / 基础·常用词 / 领域·短剧网文 / 领域·电商办公 /
+#         常用词汇·二字 / 常用词汇·三字 / 常用词汇·四字 / 多音字词 / 领域词汇 / 地名品牌 / 长句·整句
+#   生成脚本：Tools/build_eval_cases.py（常用词选词来自 wordfreq，整句来自 Tatoeba cmn_sentences，CC BY 2.0 FR）
+#   拼音真值来自 pypinyin（无调、ü→v），并校验为 lexicon.tsv 中该词的合法读音。
+#   以 # 开头的行为注释。
+
+# --- 基础·单字（30 条） ---
+shi	是	top1	基础·单字
+de	的	top1	基础·单字
+le	了	top1	基础·单字
+wo	我	top1	基础·单字
+ni	你	top1	基础·单字
+ta	他	top1	基础·单字
+zai	在	top1	基础·单字
+you	有	top1	基础·单字
+zhe	这	top1	基础·单字
+yi	一	top1	基础·单字
+bu	不	top1	基础·单字
+ren	人	top1	基础·单字
+shuo	说	top1	基础·单字
+yao	要	top1	基础·单字
+hui	会	top1	基础·单字
+neng	能	top1	基础·单字
+qu	去	top1	基础·单字
+lai	来	top1	基础·单字
+kan	看	top1	基础·单字
+hao	好	top1	基础·单字
+xiang	想	top1	基础·单字
+xia	下	top1	基础·单字
+duo	多	top1	基础·单字
+shao	少	top1	基础·单字
+tian	天	top1	基础·单字
+nian	年	top1	基础·单字
+yue	月	top1	基础·单字
+ri	日	top1	基础·单字
+zhong	中	top1	基础·单字
+yu	宇	any	基础·单字
+
+# --- 基础·常用词（80 条） ---
+nihao	你好	top1	基础·常用词
+xiexie	谢谢	top1	基础·常用词
+zhongguo	中国	top1	基础·常用词
+beijing	北京	top1	基础·常用词
+shanghai	上海	top1	基础·常用词
+gongyuan	公园	top1	基础·常用词
+fangan	方案	top1	基础·常用词
+yinhang	银行	top1	基础·常用词
+chongqing	重庆	top1	基础·常用词
+zhangda	长大	top1	基础·常用词
+weixin	微信	top1	基础·常用词
+pengyouquan	朋友圈	top1	基础·常用词
+gongzhonghao	公众号	top1	基础·常用词
+duanshipin	短视频	top1	基础·常用词
+zhibojian	直播间	top1	基础·常用词
+waimai	外卖	top1	基础·常用词
+kuaidi	快递	top1	基础·常用词
+shouji	手机	top1	基础·常用词
+diannao	电脑	top1	基础·常用词
+weibo	微博	top1	基础·常用词
+zhifubao	支付宝	top1	基础·常用词
+gongsi	公司	top1	基础·常用词
+laoban	老板	top1	基础·常用词
+tongshi	同事	top5	基础·常用词
+jiaban	加班	top1	基础·常用词
+jiehun	结婚	top1	基础·常用词
+pengyou	朋友	top1	基础·常用词
+jiaren	家人	top1	基础·常用词
+haizi	孩子	top1	基础·常用词
+fumu	父母	top1	基础·常用词
+xihuan	喜欢	top1	基础·常用词
+juede	觉得	top1	基础·常用词
+zhidao	知道	top1	基础·常用词
+shijian	时间	top1	基础·常用词
+difang	地方	top1	基础·常用词
+dongxi	东西	top1	基础·常用词
+shiqing	事情	top1	基础·常用词
+wenti	问题	top1	基础·常用词
+yisi	意思	top1	基础·常用词
+banfa	办法	top1	基础·常用词
+zenmeyang	怎么样	top1	基础·常用词
+weishenme	为什么	top1	基础·常用词
+keyi	可以	top1	基础·常用词
+yinggai	应该	top1	基础·常用词
+xuyao	需要	top1	基础·常用词
+keneng	可能	top1	基础·常用词
+yiding	一定	top1	基础·常用词
+yijing	已经	top1	基础·常用词
+haishi	还是	top1	基础·常用词
+danshi	但是	top1	基础·常用词
+yinwei	因为	top1	基础·常用词
+suoyi	所以	top1	基础·常用词
+ranhou	然后	top1	基础·常用词
+ruguo	如果	top1	基础·常用词
+xianzai	现在	top1	基础·常用词
+jintian	今天	top1	基础·常用词
+mingtian	明天	top1	基础·常用词
+zuotian	昨天	top1	基础·常用词
+pingguo	苹果	top1	基础·常用词
+kafei	咖啡	top1	基础·常用词
+fandian	饭店	top1	基础·常用词
+jiudian	酒店	top1	基础·常用词
+jichang	机场	top1	基础·常用词
+lvxing	旅行	top1	基础·常用词
+xiaoshuo	小说	top1	基础·常用词
+dianying	电影	top1	基础·常用词
+dianshi	电视	top1	基础·常用词
+yinyue	音乐	top1	基础·常用词
+youxi	游戏	top1	基础·常用词
+gupiao	股票	top1	基础·常用词
+jijin	基金	top1	基础·常用词
+jingji	经济	top1	基础·常用词
+wenhua	文化	top1	基础·常用词
+jiaoyu	教育	top1	基础·常用词
+keji	科技	top1	基础·常用词
+yiliao	医疗	top1	基础·常用词
+jiankang	健康	top1	基础·常用词
+yundong	运动	top1	基础·常用词
+lvyou	旅游	top1	基础·常用词
+meishi	美食	top5	基础·常用词
+
+# --- 领域·短剧网文（33 条） ---
+duanju	短剧	top1	领域·短剧网文
+weiduanju	微短剧	top1	领域·短剧网文
+bazong	霸总	top1	领域·短剧网文
+zhuixu	赘婿	top1	领域·短剧网文
+nvzhu	女主	top1	领域·短剧网文
+nanzhu	男主	top1	领域·短剧网文
+chongsheng	重生	top1	领域·短剧网文
+fupan	复盘	top1	领域·短剧网文
+zhisun	止损	top1	领域·短剧网文
+tianquan	填权	top1	领域·短剧网文
+zhangting	涨停	top1	领域·短剧网文
+dieting	跌停	top1	领域·短剧网文
+longhubang	龙虎榜	top1	领域·短剧网文
+cangwei	仓位	top1	领域·短剧网文
+fenhong	分红	top1	领域·短剧网文
+beixiangzijin	北向资金	top1	领域·短剧网文
+daoyan	导演	top1	领域·短剧网文
+bianju	编剧	top1	领域·短剧网文
+juben	剧本	top1	领域·短剧网文
+dagang	大纲	top1	领域·短剧网文
+fenjing	分镜	top1	领域·短剧网文
+taici	台词	top1	领域·短剧网文
+shaqing	杀青	top1	领域·短剧网文
+kaiji	开机	top1	领域·短剧网文
+shangxian	上线	top1	领域·短剧网文
+guangdian	广电	top1	领域·短剧网文
+shenbao	申报	top1	领域·短剧网文
+beian	备案	top1	领域·短剧网文
+shenhe	审核	top1	领域·短剧网文
+xiangmu	项目	top1	领域·短剧网文
+touliu	投流	top1	领域·短剧网文
+chongzhi	充值	top1	领域·短剧网文
+jiesuo	解锁	top1	领域·短剧网文
+
+# --- 领域·电商办公（62 条） ---
+zhibo	直播	top1	领域·电商办公
+daihuo	带货	top1	领域·电商办公
+xuanpin	选品	top1	领域·电商办公
+kefu	客服	top1	领域·电商办公
+shouhou	售后	top1	领域·电商办公
+tuikuan	退款	top1	领域·电商办公
+youhuiquan	优惠券	top1	领域·电商办公
+manjian	满减	top1	领域·电商办公
+xiadan	下单	top1	领域·电商办公
+fahuo	发货	top1	领域·电商办公
+wuliu	物流	top1	领域·电商办公
+dingdan	订单	top1	领域·电商办公
+zhuanhualv	转化率	top1	领域·电商办公
+fugou	复购	top1	领域·电商办公
+qingjia	请假	top1	领域·电商办公
+tiaoxiu	调休	top1	领域·电商办公
+baoxiao	报销	top1	领域·电商办公
+fapiao	发票	top1	领域·电商办公
+hetong	合同	top1	领域·电商办公
+jiafang	甲方	top1	领域·电商办公
+duiqi	对齐	top1	领域·电商办公
+luodi	落地	top1	领域·电商办公
+zhuashou	抓手	top1	领域·电商办公
+funeng	赋能	top1	领域·电商办公
+neijuan	内卷	top1	领域·电商办公
+tangping	躺平	top1	领域·电商办公
+bailan	摆烂	top1	领域·电商办公
+dagongren	打工人	top1	领域·电商办公
+moyu	摸鱼	top1	领域·电商办公
+saoma	扫码	top1	领域·电商办公
+erweima	二维码	top1	领域·电商办公
+xiaochengxu	小程序	top1	领域·电商办公
+shipinhao	视频号	top1	领域·电商办公
+hongbao	红包	top1	领域·电商办公
+biaoqingbao	表情包	top1	领域·电商办公
+liaotian	聊天	top1	领域·电商办公
+dache	打车	top1	领域·电商办公
+chongdianbao	充电宝	top1	领域·电商办公
+resou	热搜	top1	领域·电商办公
+huati	话题	top1	领域·电商办公
+pinglun	评论	top1	领域·电商办公
+dianzan	点赞	top1	领域·电商办公
+zhuanfa	转发	top1	领域·电商办公
+shoucang	收藏	top1	领域·电商办公
+guanzhu	关注	top1	领域·电商办公
+fensi	粉丝	top1	领域·电商办公
+danmu	弹幕	top1	领域·电商办公
+ceping	测评	top1	领域·电商办公
+gonglve	攻略	top1	领域·电商办公
+zhongcao	种草	top1	领域·电商办公
+douyin	抖音	top1	领域·电商办公
+kuaishou	快手	top1	领域·电商办公
+xiaohongshu	小红书	top1	领域·电商办公
+taobao	淘宝	top1	领域·电商办公
+tianmao	天猫	top1	领域·电商办公
+jingdong	京东	top1	领域·电商办公
+pinduoduo	拼多多	top1	领域·电商办公
+meituan	美团	top1	领域·电商办公
+zhihu	知乎	top1	领域·电商办公
+douban	豆瓣	top1	领域·电商办公
+dingding	钉钉	top1	领域·电商办公
+feishu	飞书	top1	领域·电商办公
+
+# --- 常用词汇·二字（300 条） ---
+yige	一个	top1	常用词汇·二字
+women	我们	top1	常用词汇·二字
+tamen	他们	top1	常用词汇·二字
+meiyou	没有	top1	常用词汇·二字
+shenme	什么	top1	常用词汇·二字
+zhege	这个	top1	常用词汇·二字
+guojia	国家	top1	常用词汇·二字
+ziji	自己	top1	常用词汇·二字
+meiguo	美国	top1	常用词汇·二字
+bushi	不是	top1	常用词汇·二字
+zenme	怎么	top1	常用词汇·二字
+jiushi	就是	top1	常用词汇·二字
+zhexie	这些	top1	常用词汇·二字
+fazhan	发展	top1	常用词汇·二字
+kaishi	开始	top1	常用词汇·二字
+zheyang	这样	top1	常用词汇·二字
+gongzuo	工作	top1	常用词汇·二字
+shehui	社会	top1	常用词汇·二字
+jinxing	进行	top1	常用词汇·二字
+shijie	世界	top1	常用词汇·二字
+riben	日本	top1	常用词汇·二字
+buneng	不能	top1	常用词汇·二字
+jihua	计划	top1	常用词汇·二字
+chengwei	成为	top1	常用词汇·二字
+renwei	认为	top1	常用词汇·二字
+guoji	国际	top1	常用词汇·二字
+diqu	地区	top1	常用词汇·二字
+shihou	时候	top1	常用词汇·二字
+shiyong	使用	top1	常用词汇·二字
+huodong	活动	top1	常用词汇·二字
+lishi	历史	top1	常用词汇·二字
+zhengzhi	政治	top1	常用词汇·二字
+buhui	不会	top1	常用词汇·二字
+yiji	以及	top1	常用词汇·二字
+qingkuang	情况	top1	常用词汇·二字
+zhende	真的	top1	常用词汇·二字
+zuzhi	组织	top1	常用词汇·二字
+renmin	人民	top1	常用词汇·二字
+qita	其他	top1	常用词汇·二字
+fasheng	发生	top1	常用词汇·二字
+zhuyao	主要	top1	常用词汇·二字
+wangzhan	网站	top1	常用词汇·二字
+shenghuo	生活	top1	常用词汇·二字
+zhezhong	这种	top1	常用词汇·二字
+nimen	你们	top1	常用词汇·二字
+tongguo	通过	top1	常用词汇·二字
+weile	为了	top1	常用词汇·二字
+bixu	必须	top1	常用词汇·二字
+suoyou	所有	top1	常用词汇·二字
+baokuo	包括	top1	常用词汇·二字
+faxian	发现	top1	常用词汇·二字
+haiyou	还有	top1	常用词汇·二字
+yixie	一些	top1	常用词汇·二字
+quanguo	全国	top1	常用词汇·二字
+jueding	决定	top1	常用词汇·二字
+chuxian	出现	top1	常用词汇·二字
+ruhe	如何	top1	常用词汇·二字
+yiyang	一样	top1	常用词汇·二字
+qiye	企业	top1	常用词汇·二字
+qizhong	其中	top1	常用词汇·二字
+zhongyao	重要	top1	常用词汇·二字
+yingxiang	影响	top1	常用词汇·二字
+qilai	起来	top1	常用词汇·二字
+buguo	不过	top1	常用词汇·二字
+zuowei	作为	top1	常用词汇·二字
+xuesheng	学生	top1	常用词汇·二字
+xiwang	希望	top1	常用词汇·二字
+jishu	技术	top1	常用词汇·二字
+tigong	提供	top1	常用词汇·二字
+yaoqiu	要求	top1	常用词汇·二字
+name	那么	top1	常用词汇·二字
+butong	不同	top1	常用词汇·二字
+buyao	不要	top1	常用词汇·二字
+guanxi	关系	top1	常用词汇·二字
+zhishi	只是	top1	常用词汇·二字
+yanjiu	研究	top1	常用词汇·二字
+zheme	这么	top1	常用词汇·二字
+chulai	出来	top1	常用词汇·二字
+genju	根据	top1	常用词汇·二字
+xitong	系统	top1	常用词汇·二字
+renhe	任何	top1	常用词汇·二字
+zhiyou	只有	top1	常用词汇·二字
+fuwu	服务	top1	常用词汇·二字
+jieguo	结果	top1	常用词汇·二字
+zheli	这里	top1	常用词汇·二字
+yiqi	一起	top1	常用词汇·二字
+yinci	因此	top1	常用词汇·二字
+kandao	看到	top1	常用词汇·二字
+suiran	虽然	top1	常用词汇·二字
+zhongxin	中心	top1	常用词汇·二字
+renmen	人们	top1	常用词汇·二字
+daibiao	代表	top1	常用词汇·二字
+zhichi	支持	top1	常用词汇·二字
+erqie	而且	top1	常用词汇·二字
+yizhi	一直	top1	常用词汇·二字
+chengshi	城市	top1	常用词汇·二字
+shichang	市场	top1	常用词汇·二字
+zuihou	最后	top1	常用词汇·二字
+jixu	继续	top1	常用词汇·二字
+zhihou	之后	top1	常用词汇·二字
+neirong	内容	top1	常用词汇·二字
+duiyu	对于	top1	常用词汇·二字
+tebie	特别	top1	常用词汇·二字
+youyu	由于	top1	常用词汇·二字
+huode	获得	top1	常用词汇·二字
+xuduo	许多	top1	常用词汇·二字
+liangge	两个	top1	常用词汇·二字
+daxue	大学	top1	常用词汇·二字
+xuexiao	学校	top1	常用词汇·二字
+fangshi	方式	top1	常用词汇·二字
+muqian	目前	top1	常用词汇·二字
+biaoshi	表示	top1	常用词汇·二字
+ziliao	资料	top1	常用词汇·二字
+zheshi	这是	top1	常用词汇·二字
+yizhong	一种	top1	常用词汇·二字
+guanyu	关于	top1	常用词汇·二字
+anquan	安全	top1	常用词汇·二字
+dajia	大家	top1	常用词汇·二字
+bufen	部分	top1	常用词汇·二字
+henduo	很多	top1	常用词汇·二字
+feichang	非常	top1	常用词汇·二字
+shengchan	生产	top1	常用词汇·二字
+huanjing	环境	top1	常用词汇·二字
+nali	哪里	top1	常用词汇·二字
+yixia	一下	top1	常用词汇·二字
+chengli	成立	top1	常用词汇·二字
+qishi	其实	top1	常用词汇·二字
+diaocha	调查	top1	常用词汇·二字
+shixian	实现	top1	常用词汇·二字
+zhidu	制度	top1	常用词汇·二字
+jiben	基本	top1	常用词汇·二字
+guanfang	官方	top1	常用词汇·二字
+keshi	可是	top1	常用词汇·二字
+queding	确定	top1	常用词汇·二字
+budao	不到	top1	常用词汇·二字
+fanwei	范围	top1	常用词汇·二字
+chixu	持续	top1	常用词汇·二字
+xiangyao	想要	top1	常用词汇·二字
+huilai	回来	top1	常用词汇·二字
+kending	肯定	top1	常用词汇·二字
+zhiye	职业	top1	常用词汇·二字
+gandao	感到	top1	常用词汇·二字
+xingshi	形式	top1	常用词汇·二字
+chengren	承认	top1	常用词汇·二字
+daodi	到底	top1	常用词汇·二字
+wulun	无论	top1	常用词汇·二字
+turan	突然	top1	常用词汇·二字
+yishi	意识	top1	常用词汇·二字
+zhanlve	战略	top1	常用词汇·二字
+kunnan	困难	top1	常用词汇·二字
+shangye	商业	top1	常用词汇·二字
+zaici	再次	top1	常用词汇·二字
+buguan	不管	top1	常用词汇·二字
+cujin	促进	top1	常用词汇·二字
+weiji	危机	top1	常用词汇·二字
+gengxin	更新	top1	常用词汇·二字
+shengli	胜利	top1	常用词汇·二字
+zhewei	这位	top1	常用词汇·二字
+yunyong	运用	top1	常用词汇·二字
+diren	敌人	top1	常用词汇·二字
+shaoshu	少数	top1	常用词汇·二字
+nanjing	南京	top1	常用词汇·二字
+congshi	从事	top1	常用词汇·二字
+tedian	特点	top1	常用词汇·二字
+jiashang	加上	top1	常用词汇·二字
+zhongwen	中文	top1	常用词汇·二字
+wanyuan	万元	top1	常用词汇·二字
+yanjing	眼睛	top1	常用词汇·二字
+jizhi	机制	top1	常用词汇·二字
+chuqu	出去	top1	常用词汇·二字
+liangshi	粮食	top1	常用词汇·二字
+xiangdao	想到	top1	常用词汇·二字
+peiyang	培养	top1	常用词汇·二字
+yidan	一旦	top1	常用词汇·二字
+dongfang	东方	top1	常用词汇·二字
+rizi	日子	top1	常用词汇·二字
+shenpan	审判	top1	常用词汇·二字
+daili	代理	top1	常用词汇·二字
+fengkuang	疯狂	top1	常用词汇·二字
+wangwang	往往	top1	常用词汇·二字
+zhiwai	之外	top1	常用词汇·二字
+daikuan	贷款	top1	常用词汇·二字
+zhaogu	照顾	top1	常用词汇·二字
+tiantian	天天	top1	常用词汇·二字
+shiying	适应	top1	常用词汇·二字
+peihe	配合	top1	常用词汇·二字
+dangqian	当前	top1	常用词汇·二字
+gaozhong	高中	top1	常用词汇·二字
+shangwei	尚未	top1	常用词汇·二字
+dili	地理	top1	常用词汇·二字
+jianzhi	简直	top1	常用词汇·二字
+renjia	人家	top1	常用词汇·二字
+shifang	释放	top1	常用词汇·二字
+shougou	收购	top1	常用词汇·二字
+daochu	到处	top1	常用词汇·二字
+jielun	结论	top1	常用词汇·二字
+bendi	本地	top1	常用词汇·二字
+xueshu	学术	top1	常用词汇·二字
+jieji	阶级	top1	常用词汇·二字
+huanzhe	患者	top1	常用词汇·二字
+xuanshou	选手	top1	常用词汇·二字
+guniang	姑娘	top1	常用词汇·二字
+zhuangzhi	装置	top1	常用词汇·二字
+kexi	可惜	top1	常用词汇·二字
+jiaogei	交给	top1	常用词汇·二字
+xianyou	现有	top1	常用词汇·二字
+shiwang	失望	top1	常用词汇·二字
+zuguo	祖国	top1	常用词汇·二字
+yuanshi	原始	top1	常用词汇·二字
+chaoyue	超越	top1	常用词汇·二字
+guangxi	广西	top1	常用词汇·二字
+qisu	起诉	top1	常用词汇·二字
+xunhuan	循环	top1	常用词汇·二字
+wuyue	五月	top1	常用词汇·二字
+yuanzhu	援助	top1	常用词汇·二字
+buluo	部落	top1	常用词汇·二字
+juran	居然	top1	常用词汇·二字
+secai	色彩	top1	常用词汇·二字
+chuangye	创业	top1	常用词汇·二字
+qiuyuan	球员	top1	常用词汇·二字
+panjue	判决	top1	常用词汇·二字
+xiaoying	效应	top1	常用词汇·二字
+yiwu	义务	top1	常用词汇·二字
+faan	法案	top1	常用词汇·二字
+qinzi	亲自	top1	常用词汇·二字
+xiangzhe	想着	top1	常用词汇·二字
+shuchu	输出	top1	常用词汇·二字
+shanchu	删除	top1	常用词汇·二字
+baoguang	曝光	top1	常用词汇·二字
+dushi	都市	top1	常用词汇·二字
+kongpa	恐怕	top1	常用词汇·二字
+liangming	两名	top1	常用词汇·二字
+dezhi	得知	top1	常用词汇·二字
+zhonglei	种类	top1	常用词汇·二字
+changjing	场景	top1	常用词汇·二字
+jingsai	竞赛	top1	常用词汇·二字
+qianlai	前来	top1	常用词汇·二字
+shejiao	社交	top1	常用词汇·二字
+jiaoao	骄傲	top1	常用词汇·二字
+cengmian	层面	top1	常用词汇·二字
+lanqiu	篮球	top1	常用词汇·二字
+biange	变革	top1	常用词汇·二字
+fuyu	赋予	top1	常用词汇·二字
+qianti	前提	top1	常用词汇·二字
+shishang	时尚	top5	常用词汇·二字
+jinqian	金钱	top1	常用词汇·二字
+rutong	如同	top1	常用词汇·二字
+mote	模特	top1	常用词汇·二字
+yidui	一对	top1	常用词汇·二字
+xintai	心态	top1	常用词汇·二字
+guanzhi	管制	top1	常用词汇·二字
+keyong	可用	top1	常用词汇·二字
+youyong	游泳	top1	常用词汇·二字
+zhinei	之内	top1	常用词汇·二字
+gandong	感动	top1	常用词汇·二字
+liaoning	辽宁	top1	常用词汇·二字
+xushu	叙述	top1	常用词汇·二字
+liutong	流通	top1	常用词汇·二字
+touming	透明	top1	常用词汇·二字
+baoshou	保守	top1	常用词汇·二字
+chaju	差距	top1	常用词汇·二字
+guoyu	过于	top1	常用词汇·二字
+dali	大力	top1	常用词汇·二字
+tidai	替代	top1	常用词汇·二字
+tongyong	通用	top1	常用词汇·二字
+damen	大门	top1	常用词汇·二字
+bizhe	笔者	top1	常用词汇·二字
+yikuan	一款	top1	常用词汇·二字
+xinxian	新鲜	top1	常用词汇·二字
+zhezhang	这张	top1	常用词汇·二字
+xiamen	厦门	top1	常用词汇·二字
+ranliao	燃料	top1	常用词汇·二字
+busuan	不算	top1	常用词汇·二字
+xiaoqu	小区	top1	常用词汇·二字
+tianjia	添加	top1	常用词汇·二字
+jihe	集合	top1	常用词汇·二字
+anjing	安静	top1	常用词汇·二字
+xianzhu	显著	top1	常用词汇·二字
+hanjian	罕见	top1	常用词汇·二字
+congbu	从不	top1	常用词汇·二字
+xinlang	新浪	top1	常用词汇·二字
+queshao	缺少	top1	常用词汇·二字
+shiming	使命	top1	常用词汇·二字
+woneng	我能	top1	常用词汇·二字
+chuanyue	穿越	top1	常用词汇·二字
+qinqi	亲戚	top1	常用词汇·二字
+jijie	季节	top1	常用词汇·二字
+jinhua	进化	top1	常用词汇·二字
+zhouzhang	州长	top1	常用词汇·二字
+jiqing	激情	top1	常用词汇·二字
+pinqiong	贫穷	top1	常用词汇·二字
+fanfu	反复	top1	常用词汇·二字
+kangzheng	抗争	top1	常用词汇·二字
+quedian	缺点	top1	常用词汇·二字
+liwai	例外	top1	常用词汇·二字
+kaipi	开辟	top1	常用词汇·二字
+liuyu	流域	top1	常用词汇·二字
+bupa	不怕	top1	常用词汇·二字
+dadi	大地	top1	常用词汇·二字
+dengshang	登上	top1	常用词汇·二字
+
+# --- 常用词汇·三字（100 条） ---
+weiyuanhui	委员会	top1	常用词汇·三字
+shibushi	是不是	top1	常用词汇·三字
+eluosi	俄罗斯	top1	常用词汇·三字
+youmeiyou	有没有	top1	常用词汇·三字
+jinyibu	进一步	top1	常用词汇·三字
+diyici	第一次	top1	常用词汇·三字
+jianada	加拿大	top1	常用词汇·三字
+bangongshi	办公室	top1	常用词汇·三字
+yuelaiyue	越来越	top1	常用词汇·三字
+yibufen	一部分	top1	常用词汇·三字
+zenmeban	怎么办	top1	常用词汇·三字
+shiyinwei	是因为	top1	常用词汇·三字
+hulianwang	互联网	top1	常用词汇·三字
+lianheguo	联合国	top1	常用词汇·三字
+dianshitai	电视台	top1	常用词汇·三字
+dabufen	大部分	top1	常用词汇·三字
+xibanya	西班牙	top1	常用词汇·三字
+xinjiapo	新加坡	top1	常用词汇·三字
+diyige	第一个	top1	常用词汇·三字
+shijishang	实际上	top1	常用词汇·三字
+lingdaoren	领导人	top1	常用词汇·三字
+quanshijie	全世界	top1	常用词汇·三字
+renheren	任何人	top1	常用词汇·三字
+daduoshu	大多数	top1	常用词汇·三字
+jisuanji	计算机	top1	常用词汇·三字
+shishishang	事实上	top1	常用词汇·三字
+renminbi	人民币	top1	常用词汇·三字
+julebu	俱乐部	top1	常用词汇·三字
+meishenme	没什么	top1	常用词汇·三字
+daxuesheng	大学生	top1	常用词汇·三字
+suoyouren	所有人	top1	常用词汇·三字
+xiandaihua	现代化	top1	常用词汇·三字
+kexuejia	科学家	top1	常用词汇·三字
+yidali	意大利	top1	常用词汇·三字
+feilvbin	菲律宾	top1	常用词汇·三字
+xiaofeizhe	消费者	top1	常用词汇·三字
+kanqilai	看起来	top1	常用词汇·三字
+yimeiyuan	亿美元	top1	常用词汇·三字
+bowuguan	博物馆	top1	常用词汇·三字
+daguimo	大规模	top1	常用词汇·三字
+nianqingren	年轻人	top1	常用词汇·三字
+tuerqi	土耳其	top1	常用词汇·三字
+youtairen	犹太人	top1	常用词汇·三字
+xiongyali	匈牙利	top1	常用词汇·三字
+buzaihu	不在乎	top1	常用词汇·三字
+yanjiuyuan	研究员	top1	常用词汇·三字
+xinxilan	新西兰	top1	常用词汇·三字
+xiaohaizi	小孩子	top1	常用词汇·三字
+diyiwei	第一位	top1	常用词汇·三字
+shanghaishi	上海市	top1	常用词汇·三字
+zhongxuesheng	中学生	top1	常用词汇·三字
+xiaopengyou	小朋友	top1	常用词汇·三字
+zheshihou	这时候	top1	常用词汇·三字
+guanliju	管理局	top1	常用词汇·三字
+xiangbudao	想不到	top1	常用词汇·三字
+shimisi	史密斯	top1	常用词汇·三字
+diyibu	第一部	top1	常用词汇·三字
+shiwunian	十五年	top1	常用词汇·三字
+chongqingshi	重庆市	top1	常用词汇·三字
+xiaweiyi	夏威夷	top1	常用词汇·三字
+mianduimian	面对面	top1	常用词汇·三字
+dazhaohu	打招呼	top1	常用词汇·三字
+laonianren	老年人	top1	常用词汇·三字
+zhongxinwang	中新网	top1	常用词汇·三字
+dishini	迪士尼	top1	常用词汇·三字
+yuanzidan	原子弹	top1	常用词汇·三字
+hongloumeng	红楼梦	top1	常用词汇·三字
+laopengyou	老朋友	top1	常用词汇·三字
+duoyuanhua	多元化	top1	常用词汇·三字
+buyaojin	不要紧	top1	常用词汇·三字
+wengehua	温哥华	top1	常用词汇·三字
+kataer	卡塔尔	top1	常用词汇·三字
+fandigang	梵蒂冈	top1	常用词汇·三字
+anquanju	安全局	top1	常用词汇·三字
+zhidaoyuan	指导员	top1	常用词汇·三字
+gongzuori	工作日	top1	常用词汇·三字
+bageda	巴格达	top1	常用词汇·三字
+tianwenxue	天文学	top1	常用词汇·三字
+shuzihua	数字化	top1	常用词汇·三字
+dulixing	独立性	top1	常用词汇·三字
+zhixingzhang	执行长	top1	常用词汇·三字
+zhiwuyuan	植物园	top1	常用词汇·三字
+baixuebing	白血病	top1	常用词汇·三字
+disanjie	第三届	top1	常用词汇·三字
+andelie	安德烈	top1	常用词汇·三字
+houyizheng	后遗症	top1	常用词汇·三字
+budele	不得了	top1	常用词汇·三字
+siyouhua	私有化	top1	常用词汇·三字
+nanzihan	男子汉	top1	常用词汇·三字
+dajiating	大家庭	top1	常用词汇·三字
+lingyifang	另一方	top1	常用词汇·三字
+zanbiya	赞比亚	top1	常用词汇·三字
+huiguniang	灰姑娘	top1	常用词汇·三字
+daxiongmao	大熊猫	top1	常用词汇·三字
+xinxiwang	信息网	top1	常用词汇·三字
+jianshihui	监事会	top1	常用词汇·三字
+shizhengting	市政厅	top1	常用词汇·三字
+zigesai	资格赛	top1	常用词汇·三字
+youdianxiang	有点像	top1	常用词汇·三字
+dahuoer	大伙儿	top1	常用词汇·三字
+
+# --- 常用词汇·四字（100 条） ---
+youxiangongsi	有限公司	top1	常用词汇·四字
+malaixiya	马来西亚	top1	常用词汇·四字
+aodaliya	澳大利亚	top1	常用词汇·四字
+bajisitan	巴基斯坦	top1	常用词汇·四字
+lingyifangmian	另一方面	top1	常用词汇·四字
+gongzuorenyuan	工作人员	top1	常用词汇·四字
+xingzhengquhua	行政区划	top1	常用词汇·四字
+gaosugonglu	高速公路	top1	常用词汇·四字
+yucitongshi	与此同时	top1	常用词汇·四字
+guanfangwangzhan	官方网站	top1	常用词汇·四字
+wulunruhe	无论如何	top1	常用词汇·四字
+yiduanshijian	一段时间	top1	常用词汇·四字
+pingfangqianmi	平方千米	top1	常用词汇·四字
+yejiushishuo	也就是说	top1	常用词汇·四字
+pingfanggongli	平方公里	top1	常用词汇·四字
+zhonghuaminguo	中华民国	top1	常用词汇·四字
+juedaduoshu	绝大多数	top1	常用词汇·四字
+shijiegedi	世界各地	top1	常用词汇·四字
+yalishanda	亚历山大	top1	常用词汇·四字
+gelunbiya	哥伦比亚	top1	常用词汇·四字
+zhishifenzi	知识分子	top1	常用词汇·四字
+renminfayuan	人民法院	top1	常用词汇·四字
+zenmehuishi	怎么回事	top1	常用词汇·四字
+jingjixuejia	经济学家	top1	常用词汇·四字
+buhaoyisi	不好意思	top1	常用词汇·四字
+jiejuefangan	解决方案	top1	常用词汇·四字
+yishixingtai	意识形态	top1	常用词汇·四字
+chucizhiwai	除此之外	top1	常用词汇·四字
+xibanyayu	西班牙语	top1	常用词汇·四字
+gaodengjiaoyu	高等教育	top1	常用词汇·四字
+niuyueshibao	纽约时报	top1	常用词汇·四字
+wuchanjieji	无产阶级	top1	常用词汇·四字
+bukesiyi	不可思议	top1	常用词汇·四字
+luomaniya	罗马尼亚	top1	常用词汇·四字
+hangkonggongsi	航空公司	top1	常用词汇·四字
+yanlunziyou	言论自由	top1	常用词汇·四字
+zhishichanquan	知识产权	top1	常用词汇·四字
+fadaguojia	发达国家	top1	常用词汇·四字
+yelusaleng	耶路撒冷	top1	常用词汇·四字
+sililanka	斯里兰卡	top1	常用词汇·四字
+xianchangzhibo	现场直播	top1	常用词汇·四字
+nanyizhixin	难以置信	top1	常用词汇·四字
+zuchengbufen	组成部分	top1	常用词汇·四字
+yindianren	印第安人	top1	常用词汇·四字
+huanjuhuashuo	换句话说	top1	常用词汇·四字
+guangbodiantai	广播电台	top1	常用词汇·四字
+buganxiangxin	不敢相信	top1	常用词汇·四字
+basailuona	巴塞罗那	top1	常用词汇·四字
+feichangganxie	非常感谢	top1	常用词汇·四字
+yibanlaishuo	一般来说	top1	常用词汇·四字
+gerenziliao	个人资料	top1	常用词汇·四字
+haowuyiyi	毫无意义	top1	常用词汇·四字
+zongeryanzhi	总而言之	top1	常用词汇·四字
+shengchanziliao	生产资料	top1	常用词汇·四字
+xiadingjuexin	下定决心	top1	常用词汇·四字
+kasiteluo	卡斯特罗	top1	常用词汇·四字
+tezhongbudui	特种部队	top1	常用词汇·四字
+xiaoxinyiyi	小心翼翼	top1	常用词汇·四字
+saipulusi	塞浦路斯	top1	常用词汇·四字
+xinniankuaile	新年快乐	top1	常用词汇·四字
+xiangtibinglun	相提并论	top1	常用词汇·四字
+buzhisuocuo	不知所措	top1	常用词汇·四字
+xietianxiedi	谢天谢地	top1	常用词汇·四字
+yinianyidu	一年一度	top1	常用词汇·四字
+shijiemori	世界末日	top1	常用词汇·四字
+siwujidan	肆无忌惮	top1	常用词汇·四字
+hunanweishi	湖南卫视	top1	常用词汇·四字
+duozhangshijian	多长时间	top1	常用词汇·四字
+kekoukele	可口可乐	top1	常用词汇·四字
+tuiwujunren	退伍军人	top1	常用词汇·四字
+butaikeneng	不太可能	top1	常用词汇·四字
+ziyanziyu	自言自语	top1	常用词汇·四字
+tourushiyong	投入使用	top1	常用词汇·四字
+junshixingdong	军事行动	top1	常用词汇·四字
+shentijiankang	身体健康	top1	常用词汇·四字
+jiandingbuyi	坚定不移	top1	常用词汇·四字
+shengwukeji	生物科技	top1	常用词汇·四字
+guangtianhuari	光天化日	top1	常用词汇·四字
+maogusongran	毛骨悚然	top1	常用词汇·四字
+zhengzhilichang	政治立场	top1	常用词汇·四字
+churenyiliao	出人意料	top1	常用词汇·四字
+husiluanxiang	胡思乱想	top1	常用词汇·四字
+meiguokongjun	美国空军	top1	常用词汇·四字
+lizhiqizhuang	理直气壮	top1	常用词汇·四字
+shimaozuzhi	世贸组织	top1	常用词汇·四字
+gufengongsi	股份公司	top1	常用词汇·四字
+kejijinbu	科技进步	top1	常用词汇·四字
+motiandalou	摩天大楼	top1	常用词汇·四字
+qinpenghaoyou	亲朋好友	top1	常用词汇·四字
+henduohenduo	很多很多	top1	常用词汇·四字
+buyouzizhu	不由自主	top1	常用词汇·四字
+wangluopingtai	网络平台	top1	常用词汇·四字
+xingzailehuo	幸灾乐祸	top1	常用词汇·四字
+xuxuduoduo	许许多多	top1	常用词汇·四字
+renyuanshangwang	人员伤亡	top1	常用词汇·四字
+zhoulidaxue	州立大学	top1	常用词汇·四字
+yuelaiyueshao	越来越少	top1	常用词汇·四字
+zhengzhijingji	政治经济	top1	常用词汇·四字
+shipinyaopin	食品药品	top1	常用词汇·四字
+shifanxuexiao	师范学校	top1	常用词汇·四字
+
+# --- 多音字词（50 条） ---
+hangye	行业	top1	多音字词
+hangzhang	行长	top1	多音字词
+hanglie	行列	top1	多音字词
+waihang	外行	top1	多音字词
+neihang	内行	top1	多音字词
+changcheng	长城	top1	多音字词
+changdu	长度	top1	多音字词
+chengzhang	成长	top1	多音字词
+xiaozhang	校长	top1	多音字词
+jiazhang	家长	top1	多音字词
+buzhang	部长	top1	多音字词
+shizhang	市长	top1	多音字词
+shengzhang	生长	top1	多音字词
+zhangbei	长辈	top1	多音字词
+zhangxiang	长相	top1	多音字词
+changchu	长处	top1	多音字词
+techang	特长	top1	多音字词
+changduan	长短	top1	多音字词
+kuaile	快乐	top1	多音字词
+yuedui	乐队	top1	多音字词
+yueqi	乐器	top5	多音字词
+yinyuehui	音乐会	top1	多音字词
+leguan	乐观	top1	多音字词
+lequ	乐趣	top1	多音字词
+kele	可乐	top1	多音字词
+yule	娱乐	top1	多音字词
+shengyue	声乐	top1	多音字词
+yuequ	乐曲	top1	多音字词
+shuijiao	睡觉	top1	多音字词
+ganjue	感觉	top1	多音字词
+juewu	觉悟	top1	多音字词
+wujiao	午觉	top5	多音字词
+zijue	自觉	top1	多音字词
+shijue	视觉	top1	多音字词
+tingjue	听觉	top1	多音字词
+weijue	味觉	top5	多音字词
+chujue	触觉	top5	多音字词
+guihuan	归还	top1	多音字词
+huanqian	还钱	top1	多音字词
+haihao	还好	top1	多音字词
+changhuan	偿还	top1	多音字词
+haikuan	还款	top1	多音字词
+huanshu	还书	top1	多音字词
+chaodai	朝代	top1	多音字词
+chaozhe	朝着	top1	多音字词
+zhaoqi	朝气	top5	多音字词
+zhaoyang	朝阳	top5	多音字词
+tangchao	唐朝	top1	多音字词
+qingchao	清朝	top1	多音字词
+wangchao	王朝	top1	多音字词
+
+# --- 领域词汇（80 条） ---
+menzhen	门诊	top1	领域词汇
+jizhen	急诊	top5	领域词汇
+guahao	挂号	top1	领域词汇
+tijian	体检	top1	领域词汇
+xueya	血压	top1	领域词汇
+xuetang	血糖	top5	领域词汇
+chufang	处方	top5	领域词汇
+shuye	输液	top5	领域词汇
+lvshi	律师	top1	领域词汇
+fayuan	法院	top1	领域词汇
+zhongcai	仲裁	top1	领域词汇
+peichang	赔偿	top1	领域词汇
+weiyue	违约	top1	领域词汇
+gongzheng	公证	top5	领域词汇
+shangbiao	商标	top1	领域词汇
+zhuanli	专利	top1	领域词汇
+laoshi	老师	top1	领域词汇
+jiaoshi	教室	top5	领域词汇
+zuoye	作业	top1	领域词汇
+kaoshi	考试	top1	领域词汇
+chengji	成绩	top1	领域词汇
+biye	毕业	top1	领域词汇
+luqu	录取	top1	领域词汇
+sushe	宿舍	top1	领域词汇
+zuqiu	足球	top1	领域词汇
+paiqiu	排球	top1	领域词汇
+pingpangqiu	乒乓球	top1	领域词汇
+yumaoqiu	羽毛球	top1	领域词汇
+paobu	跑步	top1	领域词汇
+jianshen	健身	top1	领域词汇
+yujia	瑜伽	top1	领域词汇
+huaxue	滑雪	top5	领域词汇
+dianshiju	电视剧	top1	领域词汇
+zongyi	综艺	top1	领域词汇
+yanchanghui	演唱会	top1	领域词汇
+huaju	话剧	top1	领域词汇
+yanyuan	演员	top1	领域词汇
+geshou	歌手	top1	领域词汇
+mingxing	明星	top1	领域词汇
+piaofang	票房	top1	领域词汇
+huoguo	火锅	top1	领域词汇
+shaokao	烧烤	top1	领域词汇
+malatang	麻辣烫	top1	领域词汇
+jiaozi	饺子	top1	领域词汇
+baozi	包子	top5	领域词汇
+doujiang	豆浆	top5	领域词汇
+youtiao	油条	top1	领域词汇
+mifan	米饭	top1	领域词汇
+xinpian	芯片	top1	领域词汇
+suanfa	算法	top1	领域词汇
+moxing	模型	top1	领域词汇
+fuwuqi	服务器	top1	领域词汇
+yunjisuan	云计算	top1	领域词汇
+rengongzhineng	人工智能	top1	领域词汇
+qukuailian	区块链	top1	领域词汇
+yuanyuzhou	元宇宙	top1	领域词汇
+daohang	导航	top1	领域词汇
+duche	堵车	top1	领域词汇
+hongdeng	红灯	top1	领域词汇
+lvdeng	绿灯	top1	领域词汇
+banmaxian	斑马线	top1	领域词汇
+ditie	地铁	top1	领域词汇
+gongjiao	公交	top1	领域词汇
+gaotie	高铁	top1	领域词汇
+fangzu	房租	top1	领域词汇
+wuye	物业	top5	领域词汇
+shuidianfei	水电费	top1	领域词汇
+zhuangxiu	装修	top1	领域词汇
+jiaju	家具	top1	领域词汇
+shafa	沙发	top1	领域词汇
+bingxiang	冰箱	top1	领域词汇
+kongtiao	空调	top1	领域词汇
+cunkuan	存款	top1	领域词汇
+lilv	利率	top1	领域词汇
+huilv	汇率	top1	领域词汇
+licai	理财	top1	领域词汇
+zhaiquan	债券	top1	领域词汇
+qihuo	期货	top5	领域词汇
+baoxian	保险	top1	领域词汇
+tongzhang	通胀	top1	领域词汇
+
+# --- 地名品牌（45 条） ---
+guangzhou	广州	top1	地名品牌
+shenzhen	深圳	top1	地名品牌
+hangzhou	杭州	top1	地名品牌
+chengdu	成都	top5	地名品牌
+wuhan	武汉	top1	地名品牌
+xian	西安	top5	地名品牌
+tianjin	天津	top1	地名品牌
+suzhou	苏州	top1	地名品牌
+changsha	长沙	top1	地名品牌
+zhengzhou	郑州	top1	地名品牌
+qingdao	青岛	top1	地名品牌
+dalian	大连	top1	地名品牌
+fuzhou	福州	top1	地名品牌
+kunming	昆明	top1	地名品牌
+guiyang	贵阳	top1	地名品牌
+nanning	南宁	top1	地名品牌
+haerbin	哈尔滨	top1	地名品牌
+changchun	长春	top1	地名品牌
+shenyang	沈阳	top1	地名品牌
+shijiazhuang	石家庄	top1	地名品牌
+taiyuan	太原	top1	地名品牌
+jinan	济南	top1	地名品牌
+hefei	合肥	top1	地名品牌
+nanchang	南昌	top1	地名品牌
+lanzhou	兰州	top1	地名品牌
+yinchuan	银川	top1	地名品牌
+xining	西宁	top1	地名品牌
+wulumuqi	乌鲁木齐	top1	地名品牌
+huhehaote	呼和浩特	top1	地名品牌
+lasa	拉萨	top1	地名品牌
+huawei	华为	top1	地名品牌
+xiaomi	小米	top1	地名品牌
+tengxun	腾讯	top1	地名品牌
+ali	阿里	top1	地名品牌
+baidu	百度	top1	地名品牌
+zijietiaodong	字节跳动	top1	地名品牌
+biyadi	比亚迪	top1	地名品牌
+tesila	特斯拉	top1	地名品牌
+xingbake	星巴克	top1	地名品牌
+maidanglao	麦当劳	top1	地名品牌
+kendeji	肯德基	top1	地名品牌
+naike	耐克	top1	地名品牌
+adidasi	阿迪达斯	top1	地名品牌
+youyiku	优衣库	top1	地名品牌
+haidilao	海底捞	top1	地名品牌
+
+# --- 长句·整句（120 条） ---
+zheshiyigeceshi	这是一个测试	top1	长句·整句
+mingtianqugongyuanwan	明天去公园玩	top1	长句·整句
+woyaoxuexipinyin	我要学习拼音	top1	长句·整句
+jintiantianqizhenbucuo	今天天气真不错	top1	长句·整句
+woxihuannidexiaolian	我喜欢你的笑脸	top1	长句·整句
+qingniyongyouxiangfabiaowenzhang	请你用邮箱发表文章	top1	长句·整句
+rengongzhinengzhengzaigaibianwomen	人工智能正在改变我们	top1	长句·整句
+womenyiqiquchifanba	我们一起去吃饭吧	top1	长句·整句
+nizhidaowozaixiangshenme	你知道我在想什么	top1	长句·整句
+bangwochayixia	帮我查一下	top1	长句·整句
+zuijindetianqizhenbucuo	最近的天气真不错	top1	长句·整句
+tashuomingtianyaolai	他说明天要来	top1	长句·整句
+zhegejiageyoumeiyouyouhui	这个价格有没有优惠	top1	长句·整句
+wozaidengyigezhongyaodeyoujian	我在等一个重要的邮件	top1	长句·整句
+zhegedingdanmingtianfahuo	这个订单明天发货	top1	长句·整句
+jintianshoupanzhangtingle	今天收盘涨停了	top1	长句·整句
+qingnitijiaoyixiafapiao	请你提交一下发票	top1	长句·整句
+wozaijiaxiuxi	我在家休息	top1	长句·整句
+zhegegupiaokanqilaibucuo	这个股票看起来不错	top1	长句·整句
+wanshangyiqichifan	晚上一起吃饭	top1	长句·整句
+tashinanhaitashinvhai	他是男孩她是女孩	top1	长句·整句
+tashidianxingderibenren	他是典型的日本人	top1	长句·整句
+wofeichangxihuanchimianbao	我非常喜欢吃面包	top1	长句·整句
+tayiweishenmedouzhidao	他以为什么都知道	top1	长句·整句
+taweiletajiejinsuoneng	她为了他竭尽所能	top1	长句·整句
+zhebeikafeishitiande	这杯咖啡是甜的	top1	长句·整句
+woxiwangrenmenmanyi	我希望人们满意	top1	长句·整句
+zhetiaolushiqujichangde	这条路是去机场的	top1	长句·整句
+worenweiwokuaifengle	我认为我快疯了	top1	长句·整句
+rangwoqushangdianba	让我去商店吧	top1	长句·整句
+nazuochengzhideyikan	那座城值得一看	top1	长句·整句
+tazhuzaipingguolimian	他住在苹果里面	top1	长句·整句
+qingjinliangmandianshuo	请尽量慢点说	top1	长句·整句
+tazaibingshanghualeyijiao	他在冰上滑了一跤	top1	长句·整句
+wozhidaowomenhuichidao	我知道我们会迟到	top1	长句·整句
+tashiyigepengyouma	他是一个朋友吗	top1	长句·整句
+wohuigeiniyigepingguo	我会给你一个苹果	top1	长句·整句
+tazaishijiegedilvxing	她在世界各地旅行	top1	长句·整句
+womeibanfalianluodaota	我没办法联络到他	top1	长句·整句
+zuotianxiangdangdelenga	昨天相当的冷啊	top1	长句·整句
+tamenshuotafeichangqinfen	他们说他非常勤奋	top1	长句·整句
+nizaizheligaoxingma	你在这里高兴吗	top1	长句·整句
+nvrenzhengzaiheshui	女人正在喝水	top1	长句·整句
+buhaoyisiwoyaozoule	不好意思我要走了	top1	长句·整句
+animingtianjiuzoule	啊你明天就走了	top1	长句·整句
+wobuxiangzaijiandaotamen	我不想再见到他们	top1	长句·整句
+rangwomenyongyingyushuo	让我们用英语说	top1	长句·整句
+wodegoubinidexiao	我的狗比你的小	top1	长句·整句
+woyaoyangyidajiazi	我要养一大家子	top1	长句·整句
+bujiujiuyaochizhengcanle	不久就要吃正餐了	top1	长句·整句
+woheyangziyouleyidianzhengzhi	我和洋子有了一点争执	top1	长句·整句
+wojintianbuxiangxuexiyingyu	我今天不想学习英语	top1	长句·整句
+zhebudianyingshihexiaohaikan	这部电影适合小孩看	top1	长句·整句
+nashinijiejiehaishimeimei	那是你姐姐还是妹妹	top1	长句·整句
+tademaozibeifengchuidiaole	她的帽子被风吹掉了	top1	长句·整句
+tameiyougaosuwotademingzi	她没有告诉我她的名字	top1	长句·整句
+babachuquledanmamazaijia	爸爸出去了但妈妈在家	top1	长句·整句
+tabuxihuanchangbeishangdege	她不喜欢唱悲伤的歌	top1	长句·整句
+tabeitadexiaorongmizhule	她被他的笑容迷住了	top1	长句·整句
+haizizhongyuxuehuizoulule	孩子终于学会走路了	top1	长句·整句
+yaoxiangganshanghuochejiudongzuokuaidian	要想赶上火车就动作快点	top1	长句·整句
+woyijingbushigehaizile	我已经不是个孩子了	top1	长句·整句
+niyinggaichengrenzijideshibai	你应该承认自己的失败	top1	长句·整句
+zhetiaoqunzinichuanzhehenheshen	这条裙子你穿着很合身	top1	长句·整句
+womuqinbuhuiqizixingche	我母亲不会骑自行车	top1	长句·整句
+chidaguofanjiangbudeshenmeziwei	吃大锅饭讲不得什么滋味	top1	长句·整句
+nishigeduomekeaidenanshenga	你是个多么可爱的男生啊	top1	长句·整句
+wojiuyaochengweibaiwanfuwengle	我就要成为百万富翁了	top1	长句·整句
+wobuzhidaotazhibuzhidao	我不知道他知不知道	top1	长句·整句
+woyizhengtiandouzaikanzhebenxiaoshuo	我一整天都在看这本小说	top1	长句·整句
+wozongshiweiwodejiatingjiaoao	我总是为我的家庭骄傲	top1	长句·整句
+shenmeshihounengmaidaotane	什么时候能买到它呢	top1	长句·整句
+biqimianbaowogengxihuanmifan	比起面包我更喜欢米饭	top1	长句·整句
+buyanzimingjinqianmaibudaoxingfu	不言自明金钱买不到幸福	top1	长句·整句
+womendanxinzhewaigonghewaipo	我们担心着外公和外婆	top1	长句·整句
+kuaiyidiannijiunengganshanghuochele	快一点你就能赶上火车了	top1	长句·整句
+ouzhourenxihuanheputaojiu	欧洲人喜欢喝葡萄酒	top1	长句·整句
+nideyadouhuangleganjinqushuaya	你的牙都黄了赶紧去刷牙	top1	长句·整句
+wojuedinggaosutawoaita	我决定告诉她我爱她	top1	长句·整句
+tanaleqizhongyigebolihuaping	她拿了其中一个玻璃花瓶	top1	长句·整句
+tamenchufaqunanjitanxian	他们出发去南极探险	top1	长句·整句
+jintiannibushiyaoshangxuema	今天你不是要上学吗	top1	长句·整句
+bulunniyoumeiyouqianwodouaini	不论你有没有钱我都爱你	top1	长句·整句
+tayanggezhongbutongdechongwu	她养各种不同的宠物	top1	长句·整句
+shaoweidalileyixiayuanzi	稍微打理了一下院子	top1	长句·整句
+tademengxiangshichengweihangtianhangkonggongchengshi	他的梦想是成为航天航空工程师	top1	长句·整句
+tabuxiangshiyigecongmingdexiaohuozi	他不像是一个聪明的小伙子	top1	长句·整句
+nagejunrenbucengzaizhandouzhongshouguoshang	那个军人不曾在战斗中受过伤	top1	长句·整句
+dianhuaxiangdeshihouwozhengzaikandianshi	电话响的时候我正在看电视	top1	长句·整句
+fangzilimianderenwoyigeyeburende	房子里面的人我一个也不认得	top1	长句·整句
+nitaiqinfenlehaimeishuijiaojiuxiangqichuangle	你太勤奋了还没睡觉就想起床了	top1	长句·整句
+wobuxiaoxinjincuolebierendefangjian	我不小心进错了别人的房间	top1	长句·整句
+yixiefuhecikanshihennanshijihenjiandan	一些复合词看似很难实际很简单	top1	长句·整句
+shijishangnikandaonagenanrenshinvde	实际上你看到那个男人是女的	top1	长句·整句
+xuewenbuwenyouyongwuyongzhiwenjingbujing	学问不问有用无用只问精不精	top1	长句·整句
+jintianzaoshangwochilemianbaojiahuangyou	今天早上我吃了面包夹黄油	top1	长句·整句
+zhetaoyifujishimaibanjiayejuedegui	这套衣服即使卖半价也觉得贵	top1	长句·整句
+ruguokenengdehuawoxianghuanyoushijie	如果可能的话我想环游世界	top1	长句·整句
+womenzuotianshileyixiaguoranshihenhao	我们昨天试了一下果然是很好	top1	长句·整句
+nibixumeitianbeiyipiangudianwenxian	你必须每天背一篇古典文献	top1	长句·整句
+womenjuedetayihuierjiuhuihuilai	我们觉得他一会儿就会回来	top1	长句·整句
+wozhixiangxiangzijizhengmingwokeyizuodao	我只想向自己证明我可以做到	top1	长句·整句
+womenyiyouhuifujiuhuigeinidadianhuade	我们一有回复就会给你打电话的	top1	长句·整句
+zuotianwanshangwodenveryidianbancaihuijia	昨天晚上我的女儿一点半才回家	top1	长句·整句
+ziwohuaiyishicongmingdediyibiaozhi	自我怀疑是聪明的第一标志	top1	长句·整句
+tazhanzaijiabanshangzhangtoufasuifengfeiwu	她站在甲板上长头发随风飞舞	top1	长句·整句
+zhegequnuanzhuangzhiyongchaiyouzuoweiranliao	这个取暖装置用柴油作为燃料	top1	长句·整句
+bushimeigerendouxiangchengweiyishujia	不是每个人都想成为艺术家	top1	长句·整句
+talianggewannengshoushenmeshiqingdounenggan	他两个万能手什么事情都能干	top1	长句·整句
+zhenduibuqigangcaidouguaiwomeizhuyidaonin	真对不起刚才都怪我没注意到您	top1	长句·整句
+xianrenzhangjidaibiaoyizhongshamozhiwu	仙人掌既代表一种沙漠植物	top1	长句·整句
+taxiangyaoyikuaidangaodanshimeiyoule	她想要一块蛋糕但是没有了	top1	长句·整句
+tamenzhongmeigerendouchangleyishouge	他们中每个人都唱了一首歌	top1	长句·整句
+genjuxisuxinniangyinggaixunguidaoju	根据习俗新娘应该循规蹈矩	top1	长句·整句
+jiranyuyijingtinglewomenkeyihuijiale	既然雨已经停了我们可以回家了	top1	长句·整句
+ninmeibiyaozhunbeiyigezhengshideyanjiang	您没必要准备一个正式的演讲	top1	长句·整句
+hezhexiejinexiangduiyingdeshishenme	和这些金额相对应的是什么	top1	长句·整句
+jiusuanshichileyaoyebuhuilimajianxiaode	就算是吃了药也不会立马见效的	top1	长句·整句
+ruoyourenheshiguqingjifasongdianbao	若有任何事故请即发送电报	top1	长句·整句
+yichanglingrennanwangdeshijianfashengle	一场令人难忘的事件发生了	top1	长句·整句

@@ -4,7 +4,7 @@
 
 - 词库 50.7 万条（多源词频融合 + 人工领域词 + 字音证据加权），内置 19.4 万词对 bigram 语言模型
 - 词典 mmap 加载 **~2–3 ms**，整句解码平均 **3.8 ms/键**（p95 9.4 ms），峰值内存 ~46 MB
-- 225 条自建评测集：**top1 命中 99.1%，top5 100%**
+- 1000 条自建评测集（11 类）：**top1 命中 94.0%，top5 98.3%**（原 225 条基线仍为 99.1% / 100%）
 - 0.6.0 新增：输入字母即联想预测、`v` 符号模式（の ★ ℃ ✓ …）、搜狗用户词库导入、`\` 输出顿号「、」
 - 0.6.1 新增：菜单栏「检查更新…」——从 GitHub Releases 检查最新版，可一键下载安装包并打开安装器（API 被限流时自动退回 releases.atom）
 
@@ -238,14 +238,40 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
 
 ### 评测
 
-`Tools/eval_cases.tsv` 225 条（单音节、高频词、短剧/网文、电商、A 股、办公、长句），`Tools/eval_lexicon.py` 跑分：
+`Tools/eval_cases.tsv` 1000 条、11 个分类；`Tools/build_eval_cases.py` 可复现生成（幂等，原有 225 条原样保留）；`Tools/eval_lexicon.py` 跑分：
 
-| 版本 | 通过 | top1 命中 | top5 命中 |
+| 评测集 | 通过 | top1 命中 | top5 命中 |
 | --- | --- | --- | --- |
-| 0.2.x（旧词库，一元模型） | 176/225 | 78.1% | 92.0% |
-| 0.3.0（新词库 + bigram） | 225/225 | 99.1% | 100% |
+| 0.2.x（旧词库，一元模型，225 条） | 176/225 | 78.1% | 92.0% |
+| 0.3.0–0.6.1（新词库 + bigram，225 条基线） | 225/225 | 99.1% | 100% |
+| **0.6.1 引擎 × 1000 条评测集** | **961/1000** | **94.0%（939/999）** | **98.3%（982/999）** |
 
-（剩余 2 条为同音词，命中 top5：`tongshi` 同事/同时、`meishi` 美食/没事。）
+分类明细（1000 条）：
+
+| 分类 | 条数 | 通过 | top1 | top5 |
+| --- | --- | --- | --- | --- |
+| 基础·单字 | 30 | 30/30 | 29/29 | 29/29 |
+| 基础·常用词 | 80 | 80/80 | 78/80 (97.5%) | 80/80 |
+| 领域·短剧网文 | 33 | 33/33 | 33/33 | 33/33 |
+| 领域·电商办公 | 62 | 62/62 | 62/62 | 62/62 |
+| 常用词汇·二字 | 300 | 300/300 | 299/300 (99.7%) | 300/300 |
+| 常用词汇·三字 | 100 | 100/100 | 100/100 | 100/100 |
+| 常用词汇·四字 | 100 | 100/100 | 100/100 | 100/100 |
+| 多音字词 | 50 | 50/50 | 44/50 (88.0%) | 50/50 |
+| 领域词汇 | 80 | 80/80 | 69/80 (86.2%) | 80/80 |
+| 地名品牌 | 45 | 44/45 | 43/45 (95.6%) | 44/45 (97.8%) |
+| 长句·整句 | 120 | 82/120 (68.3%) | 82/120 (68.3%) | 104/120 (86.7%) |
+
+口径说明：
+
+- 常用词选词来自 wordfreq；整句来自 Tatoeba `cmn_sentences`（CC BY 2.0 FR）筛选的 6–14 字简体中性日常句；多音字、领域词汇、地名品牌为人工词表。
+- 拼音真值由 pypinyin（无调、ü→v）生成，并校验为 `lexicon.tsv` 中该词的合法读音（独立于词典排序）。
+- 目标词是该拼音桶词频第一时用 `top1`；存在更高频同音词时用 `top5`（允许在同音候选里选择）；`any` 仅保留原 `yu` 用例。
+- 失败分析（39 条，均为 top1 未完全命中）：
+  - 38 条是整句 top1，主要输在同音代词/虚词（他/她/它、的/得、在/再、做/作、是/时、吧/把、那/哪、嘛/吗、就/久）；其中 22 条在 top5 内命中。
+  - 整句 top5 也未命中的 16 条，根因是：代词组合与单字同音（「是/时」「唱/长/场」「背/被」「既/即」「即/机/急」等）；OOV/低频多字词靠单字拼出（`洋子`、`打理`、`玻璃花瓶` 等）；以及 bigram 语料未过滤繁体字，出现 `勤奮` 压过 `勤奋`、`嗎` 压过 `吗` 的现象。
+  - 1 条地名：`xian` 中「西安」排第 16（在「先/县/现」等单字之后），top5 未命中。
+- 复现：`Tools/.venv/bin/python Tools/build_eval_cases.py && Tools/.venv/bin/python Tools/eval_lexicon.py`。脚本支持 `--cat 分类关键词`、`--failures N`、`--verbose`；全部通过时退出码 0，有失败时退出码 1。
 
 ## 从源码构建
 
@@ -258,14 +284,15 @@ swift build -c release --disable-sandbox
 
 # 2) 没有 lexicon.bin 时：从 Releases 下载 lexicon.bin 放到 data/，或从零重建
 #    （从零重建需要自行准备 data/raw/ 下的原始语料，见 Tools/build_lexicon.py 顶部注释）
-python3 -m venv Tools/.venv && Tools/.venv/bin/pip install wordfreq jieba
+python3 -m venv Tools/.venv && Tools/.venv/bin/pip install wordfreq jieba pypinyin opencc-python-reimplemented
 Tools/.venv/bin/python Tools/build_lexicon.py         # -> data/lexicon.tsv
 swiftc -O Tools/corpus_bigram.swift -o .build/corpus_bigram
 .build/corpus_bigram --lexicon data/lexicon.tsv --penalty 2.0 \
     --corpus data/raw/new/corpus/opensubtitles_zh_cn.txt \
     --out data/bigram_counts.bin --min-count 2
 Tools/.venv/bin/python Tools/pack_lexicon.py          # -> data/lexicon.bin
-Tools/.venv/bin/python Tools/eval_lexicon.py          # 跑评测集
+Tools/.venv/bin/python Tools/build_eval_cases.py       # 生成/补全 1000 条评测集（需 pypinyin、opencc）
+Tools/.venv/bin/python Tools/eval_lexicon.py          # 跑评测集（--cat 地名品牌 / --verbose 等）
 ```
 
 其它入口：
@@ -291,8 +318,9 @@ Tools/
   build_lexicon.py   词库构建（三源融合 + 字音证据 + 领域词）
   corpus_bigram.swift 语料分词与 bigram 统计
   pack_lexicon.py    打包 lexicon.bin（v3：+前缀预测/符号表/单字拼音）
-  eval_cases.tsv     225 条评测集
-  eval_lexicon.py    评测脚本
+  eval_cases.tsv     1000 条评测集（11 类，4 列：拼音/期望/判定/分类）
+  build_eval_cases.py 评测集生成脚本（wordfreq 选词 + Tatoeba 整句 + pypinyin 注音，可复现）
+  eval_lexicon.py    评测脚本（分类汇总 / 失败明细 / 批量调用 PinyinXCheck）
 data/raw/
   curated_words.tsv    人工领域词（266 条）
   curated_bigrams.tsv  人工搭配
