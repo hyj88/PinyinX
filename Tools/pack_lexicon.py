@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 data/lexicon.tsv + data/bigram_counts.bin (+ 人工搭配表) 打成单文件 data/lexicon.bin。
+"""把 data/lexicon.tsv + data/bigram_counts.bin (+ 人工搭配表 + 符号表) 打成单文件 data/lexicon.bin。
 
 运行：Tools/.venv/bin/python Tools/pack_lexicon.py
-输出：data/lexicon.bin（v2 二进制，供 Sources/PinyinEngine/Lexicon.swift 直接 mmap 读取）
+输出：data/lexicon.bin（v3 二进制，供 Sources/PinyinEngine/Lexicon.swift 直接 mmap 读取）
 
 格式（统一小端）：
-  Header 208 字节（见下方 HDR_* 常量，含 magic "PYLXLB02" 与各段 u64 偏移）
+  Header 304 字节：
+    0..208    v2 原有字段（magic "PYLXLB02"、version=3、各段 u64 偏移，布局不变，向后兼容）
+    208..304  v3 扩展字段：前缀预测 / 符号表 / 单字默认拼音 的偏移与长度
   EntryRec[entryCount]  20 字节: <IIHHfi> wordOff, pyOff, wordLen, pyLen, freq(f32), bigramId(i32)
   Blob                  word/py 的 UTF-8 字节
-  BucketRec[bucketCount] 16 字节: <IHBBILH> keyOff, keyLen, flags(bit0=音节), pad, itemStart, itemCount, pad
+  BucketRec[bucketCount] 16 字节: <IHBBIHH> keyOff, keyLen, flags(bit0=音节), pad, itemStart, itemCount, pad
   HashTable[hashSize]   u32（0=空，否则 bucketIndex+1；开放寻址线性探测，FNV-1a 64）
   BucketKeys            拼音键字节
   BucketItems[itemCount] u32 entryId（桶内按词频降序）
   AbbrRec[abbrBucketCount] 16 字节（同 BucketRec 版式）
   AbbrKeys, AbbrItems[abbrItemCount] u32 entryId（简拼桶，与 Lexicon.swift 的简拼规则一致）
   Bigram: rowOffsets[vocabCount+1] u32, nextIds[pairCount] u32, pairCounts[pairCount] u32, rowTotals[vocabCount] u32
+  PrefixRec[prefixCount] 16 字节（同 BucketRec 版式）: 前缀预测桶（1–5 字母前缀 → 词 id 列表，按加权词频降序）
+  PrefixKeys, PrefixItems[prefixItemCount] u32 entryId
+  PrefixHash[prefixHashSize] u32
+  Symbols   UTF-8 文本，每行「符号<TAB>别名(空格分隔)<TAB>分组」
+  CharPinyin UTF-8 文本，每行「单字<TAB>默认拼音」（导入无拼音词库时的兜底注音）
 """
 import math
 import struct
@@ -27,12 +34,15 @@ ROOT = __file__.rsplit("/Tools/", 1)[0]
 TSV_PATH = ROOT + "/data/lexicon.tsv"
 BIGRAM_COUNTS = ROOT + "/data/bigram_counts.bin"
 CURATED_BIGRAMS = ROOT + "/data/raw/curated_bigrams.tsv"
+CURATED_SYMBOLS = ROOT + "/data/raw/curated_symbols.tsv"
 OUT_PATH = ROOT + "/data/lexicon.bin"
 
 MIN_PAIR_COUNT = 3        # 丢弃语料中出现次数 < 3 的搭配（只出现 1–2 次的搭配噪声大）
 BUCKET_LIMIT = 48
 ABBR_LIMIT = 64
 ABBR_MAX_KEY = 8
+PREFIX_MAX_LEN = 5        # 前缀预测：1–5 个字母的未完成拼音
+PREFIX_LIMIT = 24         # 每个前缀最多保留的预测词数
 
 # 与 Sources/PinyinEngine/Lexicon.swift 的 abbrSpokenBoost 保持一致（简拼排序加权）
 ABBR_BOOST = {
@@ -41,7 +51,7 @@ ABBR_BOOST = {
 }
 
 HDR_FMT = "<8s" + "I" * 14 + "dd" + "I" * 4 + "Q" * 14
-HDR_SIZE = 208
+HDR_SIZE = 304
 
 
 def fnv1a64(data: bytes) -> int:
@@ -303,6 +313,84 @@ def main():
     abbr_hash_bytes = struct.pack("<%dI" % abbr_hash_size, *abbr_table)
     print(f"简拼桶 {abbr_count}, 条目 {len(abbr_items)}, 最长 {max_abbr_len}, {time.time() - t0:.1f}s")
 
+    # ---------- 5b. 前缀预测桶（未完成拼音：n → 你好/你/年…，nih → 你好） ----------
+    # 每个前缀收集所有以它开头的词，按"词频 × 口语加权（与简拼一致）"取前 PREFIX_LIMIT 个。
+    prefix_map = defaultdict(dict)  # key -> {word: (score, entryId)}
+    for i, (w, py, fr) in enumerate(entries):
+        key = py.replace("'", "")
+        score = fr * ABBR_BOOST.get(w, 1)
+        for L in range(1, min(PREFIX_MAX_LEN, len(key)) + 1):
+            p = key[:L]
+            d = prefix_map[p]
+            old = d.get(w)
+            if old is None or score > old[0]:
+                d[w] = (score, i)
+    prefix_keys = bytearray()
+    prefix_key_off = {}
+    prefix_recs = bytearray()
+    prefix_items = []
+    prefix_keys_order = []
+    for key, d in prefix_map.items():
+        ranked = sorted(d.values(), key=lambda t: (-t[0], t[1]))[:PREFIX_LIMIT]
+        kb = key.encode("utf-8")
+        off_key = prefix_key_off.get(key)
+        if off_key is None:
+            off_key = len(prefix_keys)
+            prefix_key_off[key] = off_key
+            prefix_keys += kb
+        start = len(prefix_items)
+        prefix_items.extend(t[1] for t in ranked)
+        prefix_keys_order.append(key)
+        prefix_recs += struct.pack("<IHBBIHH", off_key, len(kb), 0, 0, start, len(ranked), 0)
+    prefix_count = len(prefix_keys_order)
+    prefix_hash_size = 1
+    while prefix_hash_size < prefix_count * 2:
+        prefix_hash_size <<= 1
+    prefix_table = [0] * prefix_hash_size
+    pmask = prefix_hash_size - 1
+    for bi, key in enumerate(prefix_keys_order):
+        slot = fnv1a64(key.encode("utf-8")) & pmask
+        while prefix_table[slot] != 0:
+            slot = (slot + 1) & pmask
+        prefix_table[slot] = bi + 1
+    prefix_hash_bytes = struct.pack("<%dI" % prefix_hash_size, *prefix_table)
+    print(f"前缀预测桶 {prefix_count}, 条目 {len(prefix_items)}, {time.time() - t0:.1f}s")
+
+    # ---------- 5c. 符号表（v 模式） ----------
+    sym_lines = []
+    sym_seen = set()
+    try:
+        with open(CURATED_SYMBOLS, encoding="utf-8") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) != 3 or not parts[0] or not parts[1].strip():
+                    continue
+                if parts[0] in sym_seen:  # 同一个符号只保留首次出现（常用分组里的）
+                    continue
+                sym_seen.add(parts[0])
+                sym_lines.append("\t".join([parts[0], " ".join(parts[1].split()), parts[2].strip()]))
+    except FileNotFoundError:
+        pass
+    symbols_bytes = ("\n".join(sym_lines) + ("\n" if sym_lines else "")).encode("utf-8")
+    print(f"符号表 {len(sym_lines)} 个, {len(symbols_bytes)} 字节")
+
+    # ---------- 5d. 单字默认拼音（导入无拼音词库时兜底注音） ----------
+    char_best = {}
+    for (w, py, fr) in entries:
+        if len(w) != 1:
+            continue
+        if not (0x4E00 <= ord(w) <= 0x9FFF):
+            continue
+        old = char_best.get(w)
+        if old is None or fr > old[0]:
+            char_best[w] = (fr, py.replace("'", ""))
+    cp_lines = [f"{w}\t{p}" for w, (_, p) in sorted(char_best.items(), key=lambda kv: kv[0])]
+    char_py_bytes = ("\n".join(cp_lines) + ("\n" if cp_lines else "")).encode("utf-8")
+    print(f"单字默认拼音 {len(cp_lines)} 字, {len(char_py_bytes)} 字节")
+
     # ---------- 6. 拼装 ----------
     sec = []
 
@@ -329,11 +417,18 @@ def main():
     off_pair_counts = add(struct.pack("<%dI" % len(pair_counts_out), *pair_counts_out))
     off_row_totals = add(struct.pack("<%dI" % len(row_totals), *row_totals))
     off_abbr_hash = add(abbr_hash_bytes)
+    # ---- v3 扩展段 ----
+    off_prefix_recs = add(bytes(prefix_recs))
+    off_prefix_keys = add(bytes(prefix_keys))
+    off_prefix_items = add(struct.pack("<%dI" % len(prefix_items), *prefix_items))
+    off_prefix_hash = add(prefix_hash_bytes)
+    off_symbols = add(symbols_bytes)
+    off_char_py = add(char_py_bytes)
 
     header = struct.pack(
         HDR_FMT,
         b"PYLXLB02",
-        2,                 # version
+        3,                 # version（3 = 含前缀预测 / 符号表 / 单字拼音；布局向后兼容 v2）
         1,                 # flags: hasBigram
         len(entries),
         len(blob_bytes),
@@ -368,6 +463,18 @@ def main():
         off_row_totals,
         off_abbr_hash,
     )
+    assert len(header) == 208, len(header)
+    # v3 扩展头：208..304 共 96 字节，其余补零
+    ext = bytearray(96)
+    struct.pack_into(
+        "<QQQQQQIIIIII",
+        ext, 0,
+        off_prefix_recs, off_prefix_keys, off_prefix_items, off_prefix_hash,
+        off_symbols, off_char_py,
+        prefix_count, prefix_hash_size, len(prefix_items), 0,
+        len(symbols_bytes), len(char_py_bytes),
+    )
+    header += bytes(ext)
     assert len(header) == HDR_SIZE, len(header)
     out = header + b"".join(sec)
     with open(OUT_PATH, "wb") as f:

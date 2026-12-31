@@ -175,15 +175,28 @@ public final class PinyinDecoder {
         // 候选分层：
         // - 单音节输入（如 xian）：按分数直接排；
         // - 多音节输入：真词候选（页 1，最多 9 个）→ 分段候选（可逐字选）→ 纯单字硬凑的完整候选。
-        let prefix = prefixCandidates(bytes: bytes, n: n, beams: beams)
         let rawString = String(decoding: UnsafeBufferPointer(start: bytes, count: n), as: UTF8.self)
+        // v 符号模式：v → 常用符号；vno → の；vxing → ★ …
+        if rawString.first == "v" {
+            return symbolCandidates(rawString)
+        }
+        let prefix = prefixCandidates(bytes: bytes, n: n, beams: beams)
         let isSingleSyllable = lexicon.isSyllable(rawString)
         let full = trim(beams[n], to: 128)
+        // 未完成拼音预测：n → 你好/你/年…，nih → 你好；
+        // 输入已是完整音节（ni）时只取以该音节为首音节的词（你好/你们/你的…），避免 年(nian) 这类字母前缀巧合混进来
+        let predicted = predictionCandidates(bytes: bytes, n: n, completeSyllable: isSingleSyllable ? rawString : nil)
 
-        // 整串无法按完整拼音切分（如 xx / zg / nh / bj）：回退到简拼解码
+        // 整串无法按完整拼音切分（如 xx / zg / nh / bj / nih）：回退到前缀预测 + 简拼解码
         if full.isEmpty, prefix.isEmpty, !isSingleSyllable {
-            let abbreviated = abbreviationCandidates(bytes: bytes, n: n)
-            if !abbreviated.isEmpty { return abbreviated }
+            var combined: [Candidate] = []
+            var seenCombined = Set<String>()
+            func addCombined(_ c: Candidate) {
+                if seenCombined.insert(c.text).inserted { combined.append(c) }
+            }
+            for c in predicted { addCombined(c) }
+            for c in abbreviationCandidates(bytes: bytes, n: n) { addCombined(c) }
+            if !combined.isEmpty { return combined }
         }
 
         var result: [Candidate] = []
@@ -196,12 +209,22 @@ public final class PinyinDecoder {
 
         if isSingleSyllable {
             var added = 0
+            var predictionsInserted = false
+            // 单音节输入（ni）：前 3 个全拼候选之后插入以该音节开头的常用词（你好/你们…）
+            let predictionInsertAt = 3
             for p in full {
                 guard added < maxCandidates else { break }
                 let c = Candidate(text: p.text, score: p.score, pinyin: p.pinyin, consumed: n)
                 let before = result.count
                 appendUnique(c)
                 if result.count > before { added += 1 }
+                if !predictionsInserted, added >= predictionInsertAt {
+                    for pc in predicted { appendUnique(pc) }
+                    predictionsInserted = true
+                }
+            }
+            if !predictionsInserted {
+                for pc in predicted { appendUnique(pc) }
             }
             for c in prefix { appendUnique(c) }
         } else {
@@ -227,8 +250,48 @@ public final class PinyinDecoder {
             for c in weakFull where result.count < maxCandidates + maxPrefixCandidates {
                 appendUnique(c)
             }
+            // 完整解析之后追加同前缀的联想词（如 nihao → 你好坏/擬好；women → 我们的）
+            for c in predicted where result.count < maxCandidates + maxPrefixCandidates {
+                appendUnique(c)
+            }
         }
         return result
+    }
+
+    /// 未完成拼音预测：查前缀索引（1–5 字母），返回以该前缀开头的常用词。
+    /// - completeSyllable 非空（输入已是完整音节，如 "ni"）时，只保留拼音首音节恰好等于它的词。
+    private func predictionCandidates(bytes: UnsafePointer<UInt8>, n: Int, completeSyllable: String?) -> [Candidate] {
+        guard n >= 1, n <= 5, let entries = lexicon.lookupPrefixBytes(bytes, n), !entries.isEmpty else { return [] }
+        var result: [Candidate] = []
+        var seen = Set<String>()
+        result.reserveCapacity(entries.count)
+        func collect(boundaryOnly: Bool) {
+            for e in entries {
+                if boundaryOnly, let syllable = completeSyllable {
+                    let first = e.pinyin.split(separator: "'", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? e.pinyin
+                    guard first == syllable else { continue }
+                }
+                guard seen.insert(e.word).inserted else { continue }
+                result.append(Candidate(text: e.word, score: -1.0 - Double(result.count) * 0.01, pinyin: e.pinyin, consumed: n))
+            }
+        }
+        if completeSyllable != nil {
+            collect(boundaryOnly: true)
+            if result.isEmpty { collect(boundaryOnly: false) }
+        } else {
+            collect(boundaryOnly: false)
+        }
+        return result
+    }
+
+    /// v 符号模式候选：raw 以 "v" 开头，余下部分按别名过滤符号。
+    private func symbolCandidates(_ raw: String) -> [Candidate] {
+        let query = String(raw.dropFirst())
+        let items = lexicon.matchingSymbols(query: query)
+        guard !items.isEmpty else { return [] }
+        return items.enumerated().map { idx, item in
+            Candidate(text: item.text, score: -Double(idx) * 0.01, pinyin: "v" + query, consumed: raw.count)
+        }
     }
 
     /// 简拼解码：整串输入按"词的声母首字母"切分。

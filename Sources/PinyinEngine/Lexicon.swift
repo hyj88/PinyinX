@@ -40,11 +40,37 @@ public struct UserDictionaryImportSummary: Sendable {
     public let skipped: Int
     /// `.replace` 模式下被清空的旧词条数（`.merge` 为 0）
     public let replacedCount: Int
+    /// 原文件没有拼音、由词典单字读音兜底注音的条数
+    public let derivedPinyin: Int
+
+    public init(fileEntries: Int, added: Int, updated: Int, skipped: Int, replacedCount: Int, derivedPinyin: Int = 0) {
+        self.fileEntries = fileEntries
+        self.added = added
+        self.updated = updated
+        self.skipped = skipped
+        self.replacedCount = replacedCount
+        self.derivedPinyin = derivedPinyin
+    }
+}
+
+/// 符号表条目（v 符号模式）：符号本身、拼音/英文别名、分组
+public struct LexiconSymbol: Sendable, Equatable {
+    public let text: String
+    public let aliases: [String]
+    public let group: String
+
+    public init(text: String, aliases: [String], group: String) {
+        self.text = text
+        self.aliases = aliases
+        self.group = group
+    }
 }
 
 public enum UserDictionaryImportError: Error, LocalizedError {
     case unreadable
     case noValidEntries(skipped: Int)
+    case unsupportedFormat(String)
+    case corruptFile(String)
 
     public var errorDescription: String? {
         switch self {
@@ -52,6 +78,10 @@ public enum UserDictionaryImportError: Error, LocalizedError {
             return "文件读不出来，或编码不是 UTF-8 / UTF-16 / GB18030。"
         case .noValidEntries(let skipped):
             return "文件里没有可导入的词条（跳过 \(skipped) 行）。每行格式应为：词<TAB>拼音[<TAB>权重]。"
+        case .unsupportedFormat(let detail):
+            return detail
+        case .corruptFile(let detail):
+            return "文件内容损坏：\(detail)"
         }
     }
 }
@@ -83,6 +113,13 @@ public final class Lexicon {
         let abbrRecordsOff: Int
         let abbrKeysOff: Int
         let abbrItemsOff: Int
+        // v3：前缀预测索引
+        let prefixCount: Int
+        let prefixHashMask: Int
+        let prefixHashTableOff: Int
+        let prefixRecordsOff: Int
+        let prefixKeysOff: Int
+        let prefixItemsOff: Int
     }
 
     /// TSV 模式的全量哈希表（二进制模式为 nil）
@@ -90,6 +127,10 @@ public final class Lexicon {
     private var abbrBuckets: [String: [LexiconEntry]]?
     private var syllableSet: Set<String> = []
     private var binary: BinaryTable?
+    /// 符号表（v 模式），按文件顺序即空查询的默认展示顺序
+    public private(set) var symbols: [LexiconSymbol] = []
+    private var charPinyinRange: (off: Int, len: Int) = (0, 0)
+    private var charPinyinCache: [Character: String]?
 
     public private(set) var entryCount: Int = 0
     public private(set) var totalFrequency: Double = 0
@@ -125,9 +166,10 @@ public final class Lexicon {
 
     /// 用户词（自学习词库）：word -> (pinyin, freq)
     private var userWords: [String: (pinyin: String, freq: Double)] = [:]
-    /// 用户词覆盖层（按去分隔符拼音键；条数很少，查找时线性扫描字节比较）
-    private var userBuckets: [([UInt8], [LexiconEntry])] = []
-    private var userAbbrBuckets: [([UInt8], [LexiconEntry])] = []
+    /// 用户词覆盖层：去掉分隔符的拼音键 -> 该键下的用户词（按权重降序）。
+    /// 用字典索引（而不是早期的线性扫描数组）：导入几千～几万条搜狗词库后查找仍是 O(1)。
+    private var userBuckets: [String: [LexiconEntry]] = [:]
+    private var userAbbrBuckets: [String: [LexiconEntry]] = [:]
     /// 词典中最大的单条词频：用户词默认权重以它为基准，保证无论词频尺度怎么变，用户词都能排在前面
     private var maxEntryFrequency: Double = 0
 
@@ -165,15 +207,21 @@ public final class Lexicon {
         enum LoadError: Error { case badMagic, truncated, invalid }
         guard data.count >= 208 else { throw LoadError.truncated }
         guard Array(data.prefix(8)) == Self.binaryMagic else { throw LoadError.badMagic }
+        var version = 2
         var entryCount = 0, bucketCount = 0, hashSize = 0, abbrCount = 0
         var entryRecordsOff = 0, blobOff = 0, bucketRecordsOff = 0, hashTableOff = 0
         var bucketKeysOff = 0, bucketItemsOff = 0, abbrRecordsOff = 0, abbrKeysOff = 0, abbrItemsOff = 0
         var rowOffOff = 0, nextIdsOff = 0, pairCountsOff = 0, rowTotalsOff = 0, abbrHashOff = 0, abbrHashSize = 0
+        // v3 扩展字段（offset >= 208）
+        var prefixCount = 0, prefixHashSize = 0, prefixItemsCount = 0
+        var prefixRecordsOff = 0, prefixKeysOff = 0, prefixItemsOff = 0, prefixHashOff = 0
+        var symbolsOff = 0, symbolsLen = 0, charPyOff = 0, charPyLen = 0
         data.withUnsafeBytes { raw in
             let base = raw.baseAddress!
             func u32(_ off: Int) -> Int { Int(UInt32(littleEndian: base.loadUnaligned(fromByteOffset: off, as: UInt32.self))) }
             func u64(_ off: Int) -> Int { Int(UInt64(littleEndian: base.loadUnaligned(fromByteOffset: off, as: UInt64.self))) }
             func f64(_ off: Int) -> Double { Double(bitPattern: UInt64(littleEndian: base.loadUnaligned(fromByteOffset: off, as: UInt64.self))) }
+            version = u32(8)
             entryCount = u32(16)
             bucketCount = u32(24)
             hashSize = u32(32)
@@ -202,6 +250,19 @@ public final class Lexicon {
             pairCountsOff = u64(184)
             rowTotalsOff = u64(192)
             abbrHashOff = u64(200)
+            if version >= 3, data.count >= 304 {
+                prefixRecordsOff = u64(208)
+                prefixKeysOff = u64(216)
+                prefixItemsOff = u64(224)
+                prefixHashOff = u64(232)
+                symbolsOff = u64(240)
+                charPyOff = u64(248)
+                prefixCount = u32(256)
+                prefixHashSize = u32(260)
+                prefixItemsCount = u32(264)
+                symbolsLen = u32(272)
+                charPyLen = u32(276)
+            }
         }
         func checkRange(_ off: Int, _ bytes: Int) throws {
             guard off >= 0, bytes >= 0, off <= data.count, bytes <= data.count - off else {
@@ -210,11 +271,19 @@ public final class Lexicon {
         }
         guard hashSize > 0, (hashSize & (hashSize - 1)) == 0 else { throw LoadError.invalid }
         guard abbrHashSize == 0 || (abbrHashSize & (abbrHashSize - 1)) == 0 else { throw LoadError.invalid }
+        guard prefixHashSize == 0 || (prefixHashSize & (prefixHashSize - 1)) == 0 else { throw LoadError.invalid }
         try checkRange(entryRecordsOff, entryCount * 20)
         try checkRange(bucketRecordsOff, bucketCount * 16)
         try checkRange(hashTableOff, hashSize * 4)
         try checkRange(abbrRecordsOff, abbrCount * 16)
         try checkRange(abbrHashOff, abbrHashSize * 4)
+        if prefixCount > 0 {
+            try checkRange(prefixRecordsOff, prefixCount * 16)
+            try checkRange(prefixHashOff, prefixHashSize * 4)
+            try checkRange(prefixItemsOff, prefixItemsCount * 4)
+        }
+        try checkRange(symbolsOff, symbolsLen)
+        try checkRange(charPyOff, charPyLen)
         self.entryCount = entryCount
         binary = BinaryTable(
             data: data,
@@ -232,8 +301,31 @@ public final class Lexicon {
             abbrHashMask: max(0, abbrHashSize - 1),
             abbrRecordsOff: abbrRecordsOff,
             abbrKeysOff: abbrKeysOff,
-            abbrItemsOff: abbrItemsOff
+            abbrItemsOff: abbrItemsOff,
+            prefixCount: prefixCount,
+            prefixHashMask: max(0, prefixHashSize - 1),
+            prefixHashTableOff: prefixHashOff,
+            prefixRecordsOff: prefixRecordsOff,
+            prefixKeysOff: prefixKeysOff,
+            prefixItemsOff: prefixItemsOff
         )
+        // 符号表：按行解析「符号\t别名(空格分隔)\t分组」
+        if symbolsLen > 0 {
+            let slice = data.subdata(in: symbolsOff..<(symbolsOff + symbolsLen))
+            let text = String(decoding: slice, as: UTF8.self)
+            var parsed: [LexiconSymbol] = []
+            for line in text.split(whereSeparator: \.isNewline) {
+                let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+                guard parts.count >= 2 else { continue }
+                let sym = String(parts[0])
+                let aliases = parts[1].split(separator: " ").map(String.init)
+                let group = parts.count >= 3 ? String(parts[2]) : ""
+                guard !sym.isEmpty, !aliases.isEmpty else { continue }
+                parsed.append(LexiconSymbol(text: sym, aliases: aliases, group: group))
+            }
+            symbols = parsed
+        }
+        charPinyinRange = (charPyOff, charPyLen)
         if bigramPairCount > 0, bigramVocabCount > 0 {
             let rowCount = bigramVocabCount + 1
             try checkRange(rowOffOff, rowCount * 4)
@@ -458,7 +550,110 @@ public final class Lexicon {
             baseEntries = buckets[key]
         }
         guard !userBuckets.isEmpty else { return baseEntries }
-        return mergeUser(base: baseEntries, userBuckets: userBuckets, limit: Self.bucketLimit, ptr: ptr, len: len)
+        let key = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        guard let userList = userBuckets[key] else { return baseEntries }
+        return mergeUser(base: baseEntries, userList: userList, limit: Self.bucketLimit)
+    }
+
+    /// 二进制：按字节键查前缀预测桶
+    private func binaryPrefixLookup(_ bin: BinaryTable, base: UnsafeRawPointer, ptr: UnsafePointer<UInt8>, len: Int) -> [LexiconEntry]? {
+        guard bin.prefixCount > 0 else { return nil }
+        var h: UInt64 = 0xCBF29CE484222325
+        for i in 0..<len {
+            h = (h ^ UInt64(ptr[i])) &* 0x100000001B3
+        }
+        var slot = Int(truncatingIfNeeded: h) & bin.prefixHashMask
+        let tableBase = base + bin.prefixHashTableOff
+        let recBase = base + bin.prefixRecordsOff
+        let keysBase = base + bin.prefixKeysOff
+        var probes = 0
+        while probes <= bin.prefixHashMask {
+            let v = readU32(tableBase, slot * 4)
+            if v == 0 { return nil }
+            let bi = v - 1
+            let rec = recBase + bi * 16
+            let keyOff = readU32(rec, 0)
+            let keyLen = readU16(rec, 4)
+            if keyLen == len && memcmp(keysBase + keyOff, ptr, len) == 0 {
+                let start = readU32(rec, 8)
+                let count = readU16(rec, 12)
+                guard count > 0 else { return nil }
+                var list: [LexiconEntry] = []
+                list.reserveCapacity(count)
+                let itemsBase = base + bin.prefixItemsOff
+                for k in 0..<count {
+                    let eid = readU32(itemsBase, (start + k) * 4)
+                    list.append(binaryEntry(bin, base: base, id: eid, boost: 1))
+                }
+                return list
+            }
+            slot = (slot + 1) & bin.prefixHashMask
+            probes += 1
+        }
+        return nil
+    }
+
+    /// 前缀预测查询：key 是未完成拼音（1–5 个字母，如 "n"、"nih"），返回以它为前缀的候选词（按加权词频降序）。
+    public func lookupPrefixBytes(_ ptr: UnsafePointer<UInt8>, _ len: Int) -> [LexiconEntry]? {
+        guard len > 0 else { return nil }
+        if let bin = binary {
+            return bin.data.withUnsafeBytes { raw in
+                binaryPrefixLookup(bin, base: raw.baseAddress!, ptr: ptr, len: len)
+            }
+        }
+        // TSV 模式（开发/调试）：线性扫描桶键，取前缀匹配的词按词频排序
+        guard let buckets else { return nil }
+        let prefix = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        var best: [String: LexiconEntry] = [:]
+        for (key, list) in buckets where key.hasPrefix(prefix) {
+            for entry in list where entry.word.count >= 1 {
+                if let old = best[entry.word], old.freq >= entry.freq { continue }
+                best[entry.word] = entry
+            }
+        }
+        guard !best.isEmpty else { return nil }
+        let ranked = best.values.sorted { $0.freq > $1.freq }
+        return Array(ranked.prefix(24))
+    }
+
+    public func lookupPrefix(_ key: String) -> [LexiconEntry]? {
+        var k = key
+        return k.withUTF8 { buf in lookupPrefixBytes(buf.baseAddress!, buf.count) }
+    }
+
+    /// 符号匹配：query 为空时返回全部符号（按文件顺序，常用在前）；
+    /// 否则按别名匹配（完全相等 > 前缀匹配，短别名优先）。
+    public func matchingSymbols(query: String) -> [LexiconSymbol] {
+        guard !symbols.isEmpty else { return [] }
+        let q = query.lowercased()
+        if q.isEmpty { return symbols }
+        var scored: [(tier: Int, aliasLen: Int, index: Int, symbol: LexiconSymbol)] = []
+        for (index, sym) in symbols.enumerated() {
+            var bestTier = Int.max
+            var bestLen = Int.max
+            for alias in sym.aliases {
+                if alias == q {
+                    bestTier = 0
+                    bestLen = alias.count
+                    break
+                }
+                if alias.hasPrefix(q) {
+                    if 1 < bestTier || (bestTier == 1 && alias.count < bestLen) {
+                        bestTier = 1
+                        bestLen = alias.count
+                    }
+                }
+            }
+            if bestTier != Int.max {
+                scored.append((bestTier, bestLen, index, sym))
+            }
+        }
+        scored.sort { a, b in
+            if a.tier != b.tier { return a.tier < b.tier }
+            if a.aliasLen != b.aliasLen { return a.aliasLen < b.aliasLen }
+            return a.index < b.index
+        }
+        return Array(scored.prefix(60)).map { $0.symbol }
     }
 
     /// 二进制：按字节键查简拼桶
@@ -512,17 +707,13 @@ public final class Lexicon {
             baseEntries = abbrBuckets[key]
         }
         guard !userAbbrBuckets.isEmpty else { return baseEntries }
-        return mergeUser(base: baseEntries, userBuckets: userAbbrBuckets, limit: Self.abbrBucketLimit, ptr: ptr, len: len)
+        let key = String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        guard let userList = userAbbrBuckets[key] else { return baseEntries }
+        return mergeUser(base: baseEntries, userList: userList, limit: Self.abbrBucketLimit)
     }
 
     /// 合并用户词覆盖层：用户词优先，同名词去重（并保留基础词典的 bigramId），按权重降序取前 N。
-    private func mergeUser(base: [LexiconEntry]?, userBuckets: [([UInt8], [LexiconEntry])], limit: Int, ptr: UnsafePointer<UInt8>, len: Int) -> [LexiconEntry]? {
-        var userList: [LexiconEntry]? = nil
-        for (keyBytes, list) in userBuckets where keyBytes.count == len {
-            let same = keyBytes.withUnsafeBufferPointer { memcmp($0.baseAddress!, ptr, len) == 0 }
-            if same { userList = list; break }
-        }
-        guard let userList else { return base }
+    private func mergeUser(base: [LexiconEntry]?, userList: [LexiconEntry], limit: Int) -> [LexiconEntry]? {
         guard let baseList = base else { return userList }
         var baseBigramIds: [String: Int32] = [:]
         for entry in baseList where entry.bigramId >= 0 {
@@ -761,16 +952,14 @@ public final class Lexicon {
             removeUserWordFromBuckets(word: word, pinyin: old.pinyin)
         }
         let entry = LexiconEntry(word: word, pinyin: pinyin, freq: freq)
-        let keyBytes = Array(key.utf8)
-        mergeIntoUserBucket(&userBuckets, keyBytes: keyBytes, entry: entry, limit: Self.bucketLimit)
+        mergeIntoUserBucket(&userBuckets, key: key, entry: entry, limit: Self.bucketLimit)
         userWords[word] = (pinyin, freq)
         maxKeyLength = max(maxKeyLength, key.count)
         maxCharCount = max(maxCharCount, entry.charCount)
 
         // 用户词同步加入简拼索引，学过的词用声母也能打出来（如 宇叔 → ys）
         if let abbrKey = Self.abbreviationKey(forPinyin: pinyin, charCount: entry.charCount) {
-            let abbrBytes = Array(abbrKey.utf8)
-            mergeIntoUserBucket(&userAbbrBuckets, keyBytes: abbrBytes, entry: entry, limit: Self.abbrBucketLimit)
+            mergeIntoUserBucket(&userAbbrBuckets, key: abbrKey, entry: entry, limit: Self.abbrBucketLimit)
             maxAbbrLength = max(maxAbbrLength, abbrKey.count)
         }
     }
@@ -778,34 +967,194 @@ public final class Lexicon {
     private func removeUserWordFromBuckets(word: String, pinyin: String) {
         let oldKey = pinyin.replacingOccurrences(of: "'", with: "")
         if !oldKey.isEmpty {
-            removeWord(word, from: &userBuckets, keyBytes: Array(oldKey.utf8))
+            removeWord(word, from: &userBuckets, key: oldKey)
         }
         if let oldAbbr = Self.abbreviationKey(forPinyin: pinyin, charCount: word.count) {
-            removeWord(word, from: &userAbbrBuckets, keyBytes: Array(oldAbbr.utf8))
+            removeWord(word, from: &userAbbrBuckets, key: oldAbbr)
         }
     }
 
-    private func removeWord(_ word: String, from buckets: inout [([UInt8], [LexiconEntry])], keyBytes: [UInt8]) {
-        guard let idx = buckets.firstIndex(where: { $0.0 == keyBytes }) else { return }
-        var list = buckets[idx].1
+    private func removeWord(_ word: String, from buckets: inout [String: [LexiconEntry]], key: String) {
+        guard var list = buckets[key] else { return }
         list.removeAll { $0.word == word }
         if list.isEmpty {
-            buckets.remove(at: idx)
+            buckets.removeValue(forKey: key)
         } else {
-            buckets[idx].1 = list
+            buckets[key] = list
         }
     }
 
-    private func mergeIntoUserBucket(_ buckets: inout [([UInt8], [LexiconEntry])], keyBytes: [UInt8], entry: LexiconEntry, limit: Int) {
-        if let idx = buckets.firstIndex(where: { $0.0 == keyBytes }) {
-            var list = buckets[idx].1
-            list.removeAll { $0.word == entry.word }
-            list.append(entry)
+    private func mergeIntoUserBucket(_ buckets: inout [String: [LexiconEntry]], key: String, entry: LexiconEntry, limit: Int) {
+        var list = buckets[key] ?? []
+        list.removeAll { $0.word == entry.word }
+        list.append(entry)
+        if list.count > 1 {
             list.sort { $0.freq > $1.freq }
-            if list.count > limit { list = Array(list.prefix(limit)) }
-            buckets[idx].1 = list
-        } else {
-            buckets.append((keyBytes, [entry]))
         }
+        if list.count > limit { list = Array(list.prefix(limit)) }
+        buckets[key] = list
+    }
+
+    // MARK: - 单字默认拼音（导入无拼音词库时兜底注音）
+
+    /// 单字在基础词典中的默认读音（最高频单字词条的拼音，无单引号）。
+    public func defaultPinyin(for char: Character) -> String? {
+        loadCharPinyinIfNeeded()
+        return charPinyinCache?[char]
+    }
+
+    private func loadCharPinyinIfNeeded() {
+        guard charPinyinCache == nil else { return }
+        var table: [Character: String] = [:]
+        if let bin = binary, charPinyinRange.len > 0 {
+            let start = charPinyinRange.off
+            let end = start + charPinyinRange.len
+            if start >= 0, end <= bin.data.count {
+                let slice = bin.data.subdata(in: start..<end)
+                let text = String(decoding: slice, as: UTF8.self)
+                for line in text.split(whereSeparator: \.isNewline) {
+                    let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+                    guard parts.count == 2, parts[0].count == 1, let ch = parts[0].first else { continue }
+                    table[ch] = String(parts[1])
+                }
+            }
+        } else if let buckets {
+            // TSV 模式：直接扫单字桶
+            for (key, list) in buckets {
+                for entry in list where entry.charCount == 1 {
+                    if let ch = entry.word.first { table[ch] = key }
+                    break
+                }
+            }
+        }
+        charPinyinCache = table
+    }
+
+    /// 用单字默认读音给词注音；含无法注音的字（字母、符号、生僻字）时返回 nil。
+    public func resolvePinyin(for word: String) -> String? {
+        guard !word.isEmpty, word.count <= 32 else { return nil }
+        loadCharPinyinIfNeeded()
+        var syllables: [String] = []
+        syllables.reserveCapacity(word.count)
+        for ch in word {
+            guard let py = charPinyinCache?[ch], !py.isEmpty else { return nil }
+            syllables.append(py)
+        }
+        return syllables.joined(separator: "'")
+    }
+
+    // MARK: - 搜狗用户词库导入
+
+    /// 导入搜狗输入法用户词库（SGPU 备份二进制，或导出的文本词库 / 自定义短语）。
+    /// 无拼音的词条按单字默认读音兜底注音；拼音带声调、连写或错误分隔符时自动规范化。
+    /// 只改内存，不写磁盘；失败不会破坏已有用户词。
+    @discardableResult
+    public func importSogouDictionary(from url: URL, mode: UserDictionaryImportMode = .merge) throws -> UserDictionaryImportSummary {
+        guard let data = try? Data(contentsOf: url) else {
+            throw UserDictionaryImportError.unreadable
+        }
+        let parsed = try SogouDictionary.parse(data: data)
+        guard !parsed.isEmpty else {
+            throw UserDictionaryImportError.noValidEntries(skipped: 0)
+        }
+
+        // 先完成规范化，确认至少有可用词条后再决定是否清空旧词（.replace 宁可不执行也不能清空后失败）
+        struct Pending { let word: String; let pinyin: String; let freq: Double?; let derived: Bool }
+        var pending: [Pending] = []
+        var skipped = 0
+        for item in parsed {
+            let word = item.word.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !word.isEmpty, word.count <= 32,
+                  !word.contains(where: { $0.isWhitespace || $0.isNewline }),
+                  word.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }) else {
+                skipped += 1
+                continue
+            }
+            if let raw = item.pinyin, let normalized = Self.normalizeImportedPinyin(raw, wordCount: word.count, lexicon: self) {
+                pending.append(Pending(word: word, pinyin: normalized, freq: item.freq, derived: false))
+            } else if let resolved = resolvePinyin(for: word) {
+                pending.append(Pending(word: word, pinyin: resolved, freq: item.freq, derived: true))
+            } else {
+                skipped += 1
+            }
+        }
+        guard !pending.isEmpty else {
+            throw UserDictionaryImportError.noValidEntries(skipped: skipped)
+        }
+
+        var replacedCount = 0
+        if mode == .replace {
+            replacedCount = userWords.count
+            clearUserDictionary()
+        }
+        let floorWeight = defaultUserWordFrequency()
+        var added = 0
+        var updated = 0
+        var derivedCount = 0
+        for item in pending {
+            if userWords[item.word] != nil { updated += 1 } else { added += 1 }
+            if item.derived { derivedCount += 1 }
+            var weight = floorWeight
+            if let f = item.freq, f.isFinite, f > 0 {
+                // 保留词频差异（对数缩放），但都高于基础词典，保证用户词在同音候选中优先
+                weight = floorWeight * (1.0 + min(9.0, log10(1.0 + f)))
+            }
+            insertUserWord(word: item.word, pinyin: item.pinyin, freq: weight)
+        }
+        return UserDictionaryImportSummary(
+            fileEntries: parsed.count,
+            added: added,
+            updated: updated,
+            skipped: skipped,
+            replacedCount: replacedCount,
+            derivedPinyin: derivedCount
+        )
+    }
+
+    /// 规范化导入的拼音：去掉声调、ü→v、lue/nue→lve/nve；音节数不匹配时尝试按词典音节切分。
+    /// 返回带单引号的音节串；完全不可用时返回 nil。
+    static func normalizeImportedPinyin(_ raw: String, wordCount: Int, lexicon: Lexicon) -> String? {
+        guard let normalized = SogouDictionary.normalizePinyin(raw), !normalized.isEmpty else { return nil }
+        if normalized.contains("'") {
+            let parts = normalized.split(separator: "'").map(String.init).filter { !$0.isEmpty }
+            guard !parts.isEmpty else { return nil }
+            return parts.joined(separator: "'")
+        }
+        // 连写拼音：优先按词长切成同样数量的合法音节
+        let letters = Array(normalized)
+        if wordCount >= 1, wordCount <= 16,
+           let segmented = segmentPinyin(letters, into: wordCount, lexicon: lexicon) {
+            return segmented.joined(separator: "'")
+        }
+        return normalized
+    }
+
+    private static func segmentPinyin(_ letters: [Character], into count: Int, lexicon: Lexicon) -> [String]? {
+        guard !letters.isEmpty, count >= 1, letters.count >= count else { return nil }
+        let n = letters.count
+        var memo: [Int: [String]?] = [:]
+        func solve(_ pos: Int, _ remaining: Int) -> [String]? {
+            if remaining == 0 { return pos == n ? [] : nil }
+            let left = n - pos
+            guard left >= remaining, left <= remaining * 6 else { return nil }
+            let key = pos * 100 + remaining
+            if let cached = memo[key] { return cached }
+            var result: [String]? = nil
+            let maxLen = min(6, left - (remaining - 1))
+            var len = maxLen
+            while len >= 1 {
+                if pos + len <= n {
+                    let candidate = String(letters[pos..<(pos + len)])
+                    if lexicon.isSyllable(candidate), let rest = solve(pos + len, remaining - 1) {
+                        result = [candidate] + rest
+                        break
+                    }
+                }
+                len -= 1
+            }
+            memo[key] = result
+            return result
+        }
+        return solve(0, count)
     }
 }

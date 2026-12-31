@@ -1,0 +1,271 @@
+# PinyinX 符号表（v 模式）：符号<TAB>别名(空格分隔，小写字母)<TAB>分组
+# 输入 v 查看常用符号；输入 v+别名 过滤，如 vno → の、vxing → ★、vdui → ✓
+# 顺序即 v 空查询时的默认展示顺序（越靠前越先出现）
+の	no de riwen riben	常用
+★	xing star	常用
+☆	xing star	常用
+♥	xin ai heart	常用
+♡	xin heart	常用
+✓	dui gou check	常用
+✔	dui gou check	常用
+✗	cuo cha cross	常用
+✘	cuo cha cross	常用
+※	zhu xing mi	常用
+℃	du sheshidu	常用
+°	du	常用
+∞	wuqiong wu infinite	常用
+→	you jiantou arrow right	箭头
+←	zuo jiantou arrow left	箭头
+↑	shang jiantou arrow up	箭头
+↓	xia jiantou arrow down	箭头
+↔	zuoyou jiantou arrow	箭头
+①	yi one	序号
+②	er two	序号
+③	san three	序号
+④	si four	序号
+⑤	wu five	序号
+⑥	liu six	序号
+⑦	qi seven	序号
+⑧	ba eight	序号
+⑨	jiu nine	序号
+⑩	shi ten	序号
+㊣	zheng zhengpin	常用
+©	banquan copyright	常用
+®	zhuce registered	常用
+™	shangbiao trademark	常用
+♀	nv female	常用
+♂	nan male	常用
+♪	yin yinle music note	音乐
+♫	yin yinle music	音乐
+♬	yin yinle music	音乐
+♩	yin yinle music	音乐
+☀	taiyang ri sun	天气
+☁	yun cloud	天气
+☂	yusan san umbrella	天气
+☃	xueren xue snowman	天气
+☺	xiao weixiao smile	表情
+☻	xiao smile	表情
+☹	ku sad	表情
+☼	taiyang sun	天气
+☾	yueliang yue moon	天气
+☽	yueliang yue moon	天气
+✈	feiji ji plane	常用
+✉	youjian xin mail	常用
+☎	dianhua hua phone	常用
+☏	dianhua phone	常用
+✿	hua flower	常用
+❀	hua flower	常用
+✎	bi pencil	常用
+✏	bi pencil	常用
+✐	bi pencil	常用
+✍	xie write	常用
+✌	shengli ye victory	表情
+☝	shang one	表情
+☞	zhi you point	表情
+☜	zhi zuo point	表情
+☟	zhi xia point	表情
+♠	heitao puke spade	扑克
+♣	meihua puke club	扑克
+♦	fangkuai puke diamond	扑克
+「	zuo yinhao bracket	标点
+」	you yinhao bracket	标点
+『	zuo shuminghao	标点
+』	you shuminghao	标点
+【	zuo zhongkuohao fangkuohao	标点
+】	you zhongkuohao fangkuohao	标点
+《	zuo shuminghao shu	标点
+》	you shuminghao shu	标点
+〈	zuo jianduan	标点
+〉	you jianduan	标点
+〔	zuo liuhuohao	标点
+〕	you liuhuohao	标点
+〖	zuo liuhuohao	标点
+〗	you liuhuohao	标点
+…	shenglue shengluehao liao	标点
+—	po pozh heng dash	标点
+“	zuo shuangyinhao quote	标点
+”	you shuangyinhao quote	标点
+‘	zuo danyinhao quote	标点
+’	you danyinhao quote	标点
+·	dian jianhao dot	标点
+～	bo tild	标点
+￥	rmb renminbi yuan	货币
+¥	rmb renminbi yuan	货币
+＄	dollar meiyuan	货币
+$	dollar meiyuan	货币
+€	euro ouyuan	货币
+£	pound yingbang	货币
+¢	cent fen	货币
+₩	won hanyuan	货币
+₽	ruble lubu	货币
+₹	rupee lubi	货币
+±	zhengfu jiajian plusminus	数学
+×	cheng chenghao	数学
+÷	chu chuhao	数学
+≠	budengyu notequal	数学
+≈	yuedengyu approx	数学
+≤	xiaoyudengyu le	数学
+≥	dayudengyu ge	数学
+≡	hengdengyu	数学
+∑	qiuhe sum	数学
+∏	qiuji product	数学
+√	genhao sqrt	数学
+∵	yinwei because	数学
+∴	suoyi therefore	数学
+∠	jiao angle	数学
+⊥	chuizhi perp	数学
+∽	xiangsi similar	数学
+∝	chengbi prop	数学
+∅	kongji empty	数学
+∈	shuyu in	数学
+∉	bushuyu notin	数学
+∪	bingji union	数学
+∩	jiaoji inter	数学
+⊂	zhenbaohan subset	数学
+⊃	baohan superset	数学
+⊆	baohan subseteq	数学
+⊇	baohan superset	数学
+⊕	yihuo oplus	数学
+⊗	cheng otimes	数学
+¬	fei not	数学
+∀	renyi forall	数学
+∃	cunzai exists	数学
+∑	qiuhe	数学
+△	sanjiao triangle	数学
+▲	sanjiao triangle	数学
+▽	daosanjiao	数学
+▼	daosanjiao	数学
+◇	lingxing diamond	数学
+◆	lingxing diamond	数学
+○	yuan circle	数学
+●	yuan circle	数学
+□	fangkuang square	数学
+■	fangkuang square	数学
+◎	tongxin double	数学
+◉	yuan dot	数学
+∮	jifen integral	数学
+α	aerfa alpha	希腊
+β	beita beta	希腊
+γ	gama gamma	希腊
+δ	delta	希腊
+ε	epsilon	希腊
+ζ	zeta	希腊
+η	eta	希腊
+θ	xita theta	希腊
+ι	iota	希腊
+κ	kappa	希腊
+λ	lamuda lambda	希腊
+μ	miu mu	希腊
+ν	niu nu	希腊
+ξ	ksi xi	希腊
+π	pai pi	希腊
+ρ	rou rho	希腊
+σ	xigema sigma	希腊
+τ	tao tau	希腊
+υ	upsilon	希腊
+φ	fai phi	希腊
+χ	kai chi	希腊
+ψ	psi	希腊
+ω	oumijia omega	希腊
+Α	alpha	希腊
+Β	beta	希腊
+Γ	gamma	希腊
+Δ	delta	希腊
+Θ	theta	希腊
+Λ	lambda	希腊
+Π	pi	希腊
+Σ	sigma	希腊
+Φ	phi	希腊
+Ψ	psi	希腊
+Ω	omega	希腊
+あ	a pingjia hira riwen	平假名
+い	i pingjia hira riwen	平假名
+う	u pingjia hira riwen	平假名
+え	e pingjia hira riwen	平假名
+お	o pingjia hira riwen	平假名
+か	ka pingjia hira riwen	平假名
+き	ki pingjia hira riwen	平假名
+く	ku pingjia hira riwen	平假名
+け	ke pingjia hira riwen	平假名
+こ	ko pingjia hira riwen	平假名
+さ	sa pingjia hira riwen	平假名
+し	shi pingjia hira riwen	平假名
+す	su pingjia hira riwen	平假名
+せ	se pingjia hira riwen	平假名
+そ	so pingjia hira riwen	平假名
+た	ta pingjia hira riwen	平假名
+ち	chi pingjia hira riwen	平假名
+つ	tsu pingjia hira riwen	平假名
+て	te pingjia hira riwen	平假名
+と	to pingjia hira riwen	平假名
+な	na pingjia hira riwen	平假名
+に	ni pingjia hira riwen	平假名
+ぬ	nu pingjia hira riwen	平假名
+ね	ne pingjia hira riwen	平假名
+は	ha pingjia hira riwen	平假名
+ひ	hi pingjia hira riwen	平假名
+ふ	fu pingjia hira riwen	平假名
+へ	he pingjia hira riwen	平假名
+ほ	ho pingjia hira riwen	平假名
+ま	ma pingjia hira riwen	平假名
+み	mi pingjia hira riwen	平假名
+む	mu pingjia hira riwen	平假名
+め	me pingjia hira riwen	平假名
+も	mo pingjia hira riwen	平假名
+や	ya pingjia hira riwen	平假名
+ゆ	yu pingjia hira riwen	平假名
+よ	yo pingjia hira riwen	平假名
+ら	ra pingjia hira riwen	平假名
+り	ri pingjia hira riwen	平假名
+る	ru pingjia hira riwen	平假名
+れ	re pingjia hira riwen	平假名
+ろ	ro pingjia hira riwen	平假名
+わ	wa pingjia hira riwen	平假名
+を	wo pingjia hira riwen	平假名
+ん	n pingjia hira riwen	平假名
+ア	a pianjia kata riwen	片假名
+イ	i pianjia kata riwen	片假名
+ウ	u pianjia kata riwen	片假名
+エ	e pianjia kata riwen	片假名
+オ	o pianjia kata riwen	片假名
+カ	ka pianjia kata riwen	片假名
+キ	ki pianjia kata riwen	片假名
+ク	ku pianjia kata riwen	片假名
+ケ	ke pianjia kata riwen	片假名
+コ	ko pianjia kata riwen	片假名
+サ	sa pianjia kata riwen	片假名
+シ	shi pianjia kata riwen	片假名
+ス	su pianjia kata riwen	片假名
+セ	se pianjia kata riwen	片假名
+ソ	so pianjia kata riwen	片假名
+タ	ta pianjia kata riwen	片假名
+チ	chi pianjia kata riwen	片假名
+ツ	tsu pianjia kata riwen	片假名
+テ	te pianjia kata riwen	片假名
+ト	to pianjia kata riwen	片假名
+ナ	na pianjia kata riwen	片假名
+ニ	ni pianjia kata riwen	片假名
+ヌ	nu pianjia kata riwen	片假名
+ネ	ne pianjia kata riwen	片假名
+ノ	no pianjia kata riwen	片假名
+ハ	ha pianjia kata riwen	片假名
+ヒ	hi pianjia kata riwen	片假名
+フ	fu pianjia kata riwen	片假名
+ヘ	he pianjia kata riwen	片假名
+ホ	ho pianjia kata riwen	片假名
+マ	ma pianjia kata riwen	片假名
+ミ	mi pianjia kata riwen	片假名
+ム	mu pianjia kata riwen	片假名
+メ	me pianjia kata riwen	片假名
+モ	mo pianjia kata riwen	片假名
+ヤ	ya pianjia kata riwen	片假名
+ユ	yu pianjia kata riwen	片假名
+ヨ	yo pianjia kata riwen	片假名
+ラ	ra pianjia kata riwen	片假名
+リ	ri pianjia kata riwen	片假名
+ル	ru pianjia kata riwen	片假名
+レ	re pianjia kata riwen	片假名
+ロ	ro pianjia kata riwen	片假名
+ワ	wa pianjia kata riwen	片假名
+ヲ	wo pianjia kata riwen	片假名
+ン	n pianjia kata riwen	片假名

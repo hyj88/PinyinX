@@ -16,11 +16,17 @@ var showAll = false
 var simulateRaw: String?
 var simulatePicks: [String] = []
 var gridRaw: String?
+var sogouPath: String?
 
 var argIndex = 1
 let allArgs = CommandLine.arguments
 while argIndex < allArgs.count {
     let arg = allArgs[argIndex]
+    if arg == "--sogou", argIndex + 1 < allArgs.count {
+        sogouPath = allArgs[argIndex + 1]
+        argIndex += 2
+        continue
+    }
     if arg == "--lexicon", argIndex + 1 < allArgs.count {
         lexiconPath = allArgs[argIndex + 1]
         argIndex += 2
@@ -83,6 +89,40 @@ if let p = ProcessInfo.processInfo.environment["PINYINX_BIGRAM_LAMBDA"], let v =
 }
 if let p = ProcessInfo.processInfo.environment["PINYINX_BIGRAM_KAPPA"], let v = Double(p) {
     decoder.bigramKappa = v
+}
+
+if let sogouPath {
+    let url = URL(fileURLWithPath: sogouPath)
+    do {
+        let entries = try SogouDictionary.parse(data: Data(contentsOf: url))
+        print("\n== 搜狗词库解析：\(sogouPath) ==")
+        print("解析 \(entries.count) 条")
+        for e in entries.prefix(12) {
+            print("  \(e.word)\t\(e.pinyin ?? "(无拼音)")\t\(e.freq.map { String(format: "%.0f", $0) } ?? "-")")
+        }
+        let before = lexicon.userWordCount
+        let summary = try lexicon.importSogouDictionary(from: url, mode: .merge)
+        print("导入：文件 \(summary.fileEntries) 条，新增 \(summary.added)，更新 \(summary.updated)，自动注音 \(summary.derivedPinyin)，跳过 \(summary.skipped)，用户词 \(before) → \(lexicon.userWordCount)")
+        for item in lexicon.userWordList.prefix(5) {
+            print("  规范化后：\(item.word)\t\(item.pinyin)")
+        }
+        if let first = entries.first, let py = first.pinyin {
+            let key = py.replacingOccurrences(of: "'", with: "")
+            print("查询 \(key) 首个候选：\(lexicon.lookup(key)?.first?.word ?? "(无)")（期望 \(first.word)）")
+        }
+        // 导入大量用户词后的解码延迟（验证用户词索引仍是 O(1)）
+        let dec = PinyinDecoder(lexicon: lexicon)
+        let samples = ["nihao", "zhongguo", "jintiantianqi", "ceshi", "n", "vno"]
+        for s in samples { _ = dec.decode(s) }
+        let t = now()
+        for _ in 0..<200 { for s in samples { _ = dec.decode(s) } }
+        let avg = (now() - t) * 1000 / 200.0
+        print(String(format: "导入后解码均耗时（6 个输入/组）：%.2f ms/组", avg))
+    } catch {
+        print("搜狗词库解析失败：\(error.localizedDescription)")
+        exit(1)
+    }
+    exit(0)
 }
 
 if let simulateRaw {

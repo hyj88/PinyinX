@@ -51,6 +51,7 @@ enum Punctuation {
         case ";": return "；"
         case "(": return "（"
         case ")": return "）"
+        case "\\": return "、"
         default: return nil
         }
     }

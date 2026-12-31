@@ -233,6 +233,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Case(ch: ",", prev: "好", want: "，"), Case(ch: "?", prev: "0", want: "？"),
                 Case(ch: "!", prev: "0", want: "！"), Case(ch: ":", prev: "a", want: "："),
                 Case(ch: "(", prev: "0", want: "（"),
+                Case(ch: "\\", prev: nil, want: "、"), Case(ch: "\\", prev: "你", want: "、"),
+                Case(ch: "\\", prev: "0", want: "、"),
             ]
             var punctOK = true
             for c in cases where Punctuation.output(for: c.ch, previous: c.prev) != c.want {
@@ -241,6 +243,89 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             hlog("self-test punctuation after-digit half-width (\(cases.count) cases) -> \(punctOK ? "OK" : "FAIL")")
             if !punctOK { ok = false }
+        }
+
+        // 未完成拼音预测 + v 符号模式（0.6.0）
+        if let lexicon {
+            let dec = PinyinDecoder(lexicon: lexicon)
+            let nTexts = dec.decode("n").map { $0.text }
+            let nihTexts = dec.decode("nih").map { $0.text }
+            let niTexts = dec.decode("ni").map { $0.text }
+            let predictOK = nTexts.contains("你好") && nTexts.count >= 10
+                && nihTexts.first == "你好"
+                && niTexts.first == "你" && niTexts.prefix(9).contains("你好")
+                && !niTexts.prefix(9).contains("年")
+            hlog("self-test prefix prediction n/nih/ni -> n含你好=\(nTexts.contains("你好")) nih首=\(nihTexts.first ?? "-") ni首=\(niTexts.first ?? "-") \(predictOK ? "OK" : "FAIL")")
+            if !predictOK { ok = false }
+
+            let vTexts = dec.decode("v").map { $0.text }
+            let vno = dec.decode("vno").first?.text
+            let vxing = dec.decode("vxing").map { $0.text }
+            let symOK = vTexts.first == "の" && vTexts.count > 100
+                && vno == "の" && vxing.contains("★") && vxing.contains("☆")
+            hlog("self-test v symbol mode -> v首=\(vTexts.first ?? "-") v共\(vTexts.count) vno=\(vno ?? "-") vxing含星=\(vxing.contains("★")) \(symOK ? "OK" : "FAIL")")
+            if !symOK { ok = false }
+
+            // 搜狗文本词库导入（含拼音带空格、带词频、纯词表自动注音、自定义短语）
+            let sogouTmp = URL(fileURLWithPath: NSTemporaryDirectory())
+                .appendingPathComponent("PinyinXSelfTest-Sogou-\(getpid())", isDirectory: true)
+            try? FileManager.default.createDirectory(at: sogouTmp, withIntermediateDirectories: true)
+            let sogouTxt = sogouTmp.appendingPathComponent("sogou.txt")
+            let sogouContent = """
+            # 搜狗导出的用户词库
+            测词甲,ce'ci'jia
+            测词乙 ce ci yi 99
+            测词丙
+            测词丁,ce'ci'ding,5
+            ce'shi,1=测词戊
+            """
+            try? sogouContent.write(to: sogouTxt, atomically: true, encoding: .utf8)
+            var sogouTextOK = false
+            if let s = try? lexicon.importSogouDictionary(from: sogouTxt, mode: .merge) {
+                sogouTextOK = s.fileEntries == 5 && s.added == 5 && s.skipped == 0 && s.derivedPinyin == 1
+                    && lexicon.lookup("ceciding")?.first?.word == "测词丁"
+                    && lexicon.lookup("ceciyi")?.first?.word == "测词乙"
+                    && lexicon.lookup("cecibing")?.first?.word == "测词丙"
+                    && lexicon.lookup("ceshi")?.first?.word == "测词戊"
+                    && lexicon.lookupAbbreviation("ccj")?.contains(where: { $0.word == "测词甲" }) == true
+                    && lexicon.exportUserDictionaryText().contains("测词丙\tce'ci'bing\t")
+            }
+            hlog("self-test import sogou text -> \(sogouTextOK ? "OK" : "FAIL")")
+            if !sogouTextOK { ok = false }
+
+            // 搜狗 SGPU 备份二进制解析（构造一条「测完 ce'ci」词条）
+            do {
+                func le16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
+                func le32(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }
+                var data = [UInt8](repeating: 0, count: 0x50)
+                data[0] = 0x53; data[1] = 0x47; data[2] = 0x50; data[3] = 0x55
+                let ce = SogouDictionary.sgpuPinyinTable.firstIndex(of: "ce") ?? 0
+                let ci = SogouDictionary.sgpuPinyinTable.firstIndex(of: "ci") ?? 0
+                let wordUnits = Array("测完".utf16)
+                var rec: [UInt8] = [0, 0]  // rank
+                rec += [UInt8](repeating: 0, count: 7) // pos+2..8
+                rec += le16(4)            // pos+9: pinyinBytes = 2 codes * 2
+                rec += le16(ce) + le16(ci) // pos+11: indices
+                rec += [0, 0]             // pos+15: 保留 2 字节（wordSize 在 pos+13+2*n）
+                rec += le16(wordUnits.count * 2) // wordSize
+                for u in wordUnits { rec += le16(Int(u)) }
+                let idxBegin = 0x50, dictBegin = 0x54
+                data.replaceSubrange(0x38..<0x3C, with: le32(idxBegin))
+                data.replaceSubrange(0x3C..<0x40, with: le32(4))
+                data.replaceSubrange(0x40..<0x44, with: le32(1))
+                data.replaceSubrange(0x44..<0x48, with: le32(dictBegin))
+                data.replaceSubrange(0x4C..<0x50, with: le32(rec.count))
+                data += le32(0)
+                data += rec
+                let parsed = try SogouDictionary.parse(data: Data(data))
+                let sgpuOK = parsed.count == 1 && parsed.first?.word == "测完" && parsed.first?.pinyin == "ce'ci"
+                hlog("self-test sogou SGPU parse -> count=\(parsed.count) word=\(parsed.first?.word ?? "-") py=\(parsed.first?.pinyin ?? "-") \(sgpuOK ? "OK" : "FAIL")")
+                if !sgpuOK { ok = false }
+            } catch {
+                hlog("self-test sogou SGPU parse -> error \(error) FAIL")
+                ok = false
+            }
+            try? FileManager.default.removeItem(at: sogouTmp)
         }
 
         // 小写字母仍正常进入拼音缓冲
@@ -485,6 +570,10 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hint = NSMenuItem(title: "切换中 / 英：⌥Space 或 双击 Shift", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
+
+        let symbolHint = NSMenuItem(title: "特殊符号：按 v 进入符号（vno → の，vxing → ★）", action: nil, keyEquivalent: "")
+        symbolHint.isEnabled = false
+        menu.addItem(symbolHint)
         menu.addItem(.separator())
 
         let exportItem = NSMenuItem(title: "导出用户数据…", action: #selector(exportUserData), keyEquivalent: "")
@@ -497,6 +586,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         importItem.isEnabled = engineReady && lexicon != nil
         menu.addItem(importItem)
 
+        let sogouItem = NSMenuItem(title: "导入搜狗词库…", action: #selector(importSogouData), keyEquivalent: "")
+        sogouItem.target = self
+        sogouItem.isEnabled = engineReady && lexicon != nil
+        menu.addItem(sogouItem)
+
         // 用户词库：列出学到的词，点一下就删掉（误选的垃圾词不用再去改 tsv）
         let words = lexicon?.userWordList ?? []
         let dictItem = NSMenuItem(title: "用户词库（\(words.count)）", action: nil, keyEquivalent: "")
@@ -508,11 +602,17 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             empty.isEnabled = false
             submenu.addItem(empty)
         } else {
-            for item in words {
+            // 导入搜狗词库后可能有上万条：菜单只列前 200 条，避免展开卡顿
+            for item in words.prefix(200) {
                 let it = NSMenuItem(title: "删除  \(item.word)   \(item.pinyin)", action: #selector(deleteUserWord(_:)), keyEquivalent: "")
                 it.target = self
                 it.representedObject = item.word
                 submenu.addItem(it)
+            }
+            if words.count > 200 {
+                let more = NSMenuItem(title: "…另有 \(words.count - 200) 个词（可导出后编辑）", action: nil, keyEquivalent: "")
+                more.isEnabled = false
+                submenu.addItem(more)
             }
         }
         dictItem.submenu = submenu
@@ -599,6 +699,68 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// 询问合并还是替换：当前没有用户词时直接合并。
+    private func askImportMode(lexicon: Lexicon) -> UserDictionaryImportMode? {
+        guard lexicon.userWordCount > 0 else { return .merge }
+        let alert = NSAlert()
+        alert.messageText = "如何导入？"
+        alert.informativeText = "当前已有 \(lexicon.userWordCount) 个用户词。\n「合并导入」保留现有词，并加入文件里的词（同名词以文件为准）；\n「替换现有」先清空现有用户词，再导入文件里的词。"
+        alert.addButton(withTitle: "合并导入")
+        alert.addButton(withTitle: "替换现有")
+        alert.addButton(withTitle: "取消")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .merge
+        case .alertSecondButtonReturn: return .replace
+        default: return nil
+        }
+    }
+
+    private func presentImportSummary(_ summary: UserDictionaryImportSummary, lexicon: Lexicon, saved: Bool, title: String) {
+        var lines = [
+            "读取 \(summary.fileEntries) 条：新增 \(summary.added) 条，更新 \(summary.updated) 条。",
+            "当前共有 \(lexicon.userWordCount) 个用户词。",
+        ]
+        if summary.derivedPinyin > 0 {
+            lines.append("其中 \(summary.derivedPinyin) 条原文件没有拼音，已按单字读音自动注音。")
+        }
+        if summary.replacedCount > 0 {
+            lines.insert("已先清空原有 \(summary.replacedCount) 个用户词。", at: 0)
+        }
+        if summary.skipped > 0 {
+            lines.append("跳过无法解析或注音的词条：\(summary.skipped) 条。")
+        }
+        if !saved {
+            lines.append("⚠️ 已立即生效，但写入用户词库文件失败，重启后可能丢失。")
+        }
+        showInfo(title, lines.joined(separator: "\n"))
+    }
+
+    @objc private func importSogouData() {
+        guard let lexicon else { return }
+        let panel = NSOpenPanel()
+        panel.title = "导入搜狗词库"
+        panel.message = "选择搜狗输入法用户词库备份（SGPU 二进制），或导出的文本词库 / 自定义短语（每行「词,拼音」或纯词表，UTF-8 / UTF-16 / GB18030 均可）。"
+        panel.prompt = "导入"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.plainText, .data]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let mode = askImportMode(lexicon: lexicon) else { return }
+
+        do {
+            let summary = try lexicon.importSogouDictionary(from: url, mode: mode)
+            let saved = lexicon.saveUserDictionary(to: Lexicon.defaultUserDictionaryURL)
+            updateStatusItem()
+            hlog("import sogou dictionary: entries=\(summary.fileEntries) added=\(summary.added) updated=\(summary.updated) derived=\(summary.derivedPinyin) skipped=\(summary.skipped) replaced=\(summary.replacedCount) saved=\(saved)")
+            presentImportSummary(summary, lexicon: lexicon, saved: saved, title: "导入完成")
+        } catch {
+            hlog("import sogou dictionary failed: \(error.localizedDescription)")
+            showInfo("导入失败", error.localizedDescription)
+        }
+    }
+
     @objc private func importUserData() {
         guard let lexicon else { return }
         let panel = NSOpenPanel()
@@ -611,41 +773,14 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.allowedContentTypes = [UTType(filenameExtension: "tsv") ?? .plainText, .plainText, .commaSeparatedText]
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-
-        var mode: UserDictionaryImportMode = .merge
-        if lexicon.userWordCount > 0 {
-            let alert = NSAlert()
-            alert.messageText = "如何导入？"
-            alert.informativeText = "当前已有 \(lexicon.userWordCount) 个用户词。\n「合并导入」保留现有词，并加入文件里的词（同名词以文件为准）；\n「替换现有」先清空现有用户词，再导入文件里的词。"
-            alert.addButton(withTitle: "合并导入")
-            alert.addButton(withTitle: "替换现有")
-            alert.addButton(withTitle: "取消")
-            switch alert.runModal() {
-            case .alertFirstButtonReturn: mode = .merge
-            case .alertSecondButtonReturn: mode = .replace
-            default: return
-            }
-        }
+        guard let mode = askImportMode(lexicon: lexicon) else { return }
 
         do {
             let summary = try lexicon.importUserDictionary(from: url, mode: mode)
             let saved = lexicon.saveUserDictionary(to: Lexicon.defaultUserDictionaryURL)
             updateStatusItem()
             hlog("import user data: entries=\(summary.fileEntries) added=\(summary.added) updated=\(summary.updated) skipped=\(summary.skipped) replaced=\(summary.replacedCount) saved=\(saved)")
-            var lines = [
-                "读取 \(summary.fileEntries) 条：新增 \(summary.added) 条，更新 \(summary.updated) 条。",
-                "当前共有 \(lexicon.userWordCount) 个用户词。",
-            ]
-            if summary.replacedCount > 0 {
-                lines.insert("已先清空原有 \(summary.replacedCount) 个用户词。", at: 0)
-            }
-            if summary.skipped > 0 {
-                lines.append("跳过无法解析的行：\(summary.skipped) 行。")
-            }
-            if !saved {
-                lines.append("⚠️ 已立即生效，但写入用户词库文件失败，重启后可能丢失。")
-            }
-            showInfo("导入完成", lines.joined(separator: "\n"))
+            presentImportSummary(summary, lexicon: lexicon, saved: saved, title: "导入完成")
         } catch {
             hlog("import user data failed: \(error.localizedDescription)")
             showInfo("导入失败", error.localizedDescription)
