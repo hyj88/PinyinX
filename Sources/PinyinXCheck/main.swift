@@ -102,6 +102,30 @@ if let p = ProcessInfo.processInfo.environment["PINYINX_CHAR_MINSYL"], let v = I
 if let p = ProcessInfo.processInfo.environment["PINYINX_PERCHAR"], let v = Double(p) {
     decoder.perCharBonus = v
 }
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO"], let v = Double(p) {
+    decoder.typoCorrectionEnabled = v != 0
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO_PENALTY"], let v = Double(p) {
+    decoder.typoPenalty = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO_MAXCOST"], let v = Double(p) {
+    decoder.typoMaxCost = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO_MAXPATHS"], let v = Int(p) {
+    decoder.typoMaxPaths = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO_MINLEN"], let v = Int(p) {
+    decoder.typoMinLetters = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO_MARGIN"], let v = Double(p) {
+    decoder.typoGateMargin = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO_PARTIAL"], let v = Double(p) {
+    decoder.typoPartialBaseline = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_TYPO_SKIP_ABOVE"], let v = Double(p) {
+    decoder.typoSkipAboveBaseline = v
+}
 
 if let sogouPath {
     let url = URL(fileURLWithPath: sogouPath)
@@ -190,11 +214,12 @@ if benchMode {
         let shown = showAll ? candidates : Array(candidates.prefix(9))
         print(String(format: "\n[%@] %d 个候选 (显示 %d 个, %.2f ms)", input, candidates.count, shown.count, ms))
         for (idx, c) in shown.enumerated() {
+            let typoNote = c.typoCost.map { String(format: "  修正代价%.1f", $0) } ?? ""
             if c.consumed < input.count {
                 let rest = String(input.dropFirst(c.consumed))
-                print(String(format: "  %d. %@  [%@]  余:%@  %.2f", idx + 1, c.text, c.pinyin, rest, c.score))
+                print(String(format: "  %d. %@  [%@]  余:%@  %.2f%@", idx + 1, c.text, c.pinyin, rest, c.score, typoNote))
             } else {
-                print(String(format: "  %d. %@  [%@]  %.2f", idx + 1, c.text, c.pinyin, c.score))
+                print(String(format: "  %d. %@  [%@]  %.2f%@", idx + 1, c.text, c.pinyin, c.score, typoNote))
             }
         }
     }

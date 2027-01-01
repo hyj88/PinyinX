@@ -1,10 +1,11 @@
 # PinyinX
 
-一个用纯 Swift 从零写的 macOS 拼音输入法：**全拼 + 简拼 + 前缀预测 + 词级 bigram 整句解码 + 字符级 bigram 重排**，词库可重建、默认离线运行、零遥测（只有手动点「检查更新…」时才访问 GitHub）。当前发布形态是菜单栏辅助 App「PinyinX」（内部名 `PinyinXHelper`），安装包在 [Releases](../../releases)。
+一个用纯 Swift 从零写的 macOS 拼音输入法：**全拼 + 简拼 + 前缀预测 + 词级 bigram 整句解码 + 字符级 bigram 重排 + 误输入纠正**，词库可重建、默认离线运行、零遥测（只有手动点「检查更新…」时才访问 GitHub）。当前发布形态是菜单栏辅助 App「PinyinX」（内部名 `PinyinXHelper`），安装包在 [Releases](../../releases)。
 
 - 词库 50.65 万条（多源词频融合 + 口语新词挖掘 + 功能组合词补缺 + 人工领域词 + 字音证据加权），内置 **14.0 万词汇 / 246.7 万词对的词级 bigram** 与 **9,246 字的字符级 bigram**
-- 词典 mmap 加载 **~2–4 ms**，整句解码平均 **3.8 ms/键**（p95 8.9 ms），峰值内存 ~86 MB（含 mmap 词典）
+- 词典 mmap 加载 **~2–4 ms**，整句解码平均 **4.2 ms/键**（p95 10.1 ms，含误输入纠错门控；纯解码 3.8 / 8.9 ms），峰值内存 ~86 MB（含 mmap 词典）
 - 1000 条自建评测集（11 类）：**通过 966/1000，top1 命中 94.4%（943/999），top5 命中 99.0%（989/999）**（原 225 条基线仍为 99.1% / 100%）
+- 480 条误输入评测集（6 类）：误击纠正后 **通过 337/480，top1 68.5%，top5 76.5%**（关闭纠正时 4/480）；正常 1000 条不退化
 - 0.6.0 新增：输入字母即联想预测、`v` 符号模式（の ★ ℃ ✓ …）、搜狗用户词库导入、`\` 输出顿号「、」
 - 0.6.1 新增：菜单栏「检查更新…」——从 GitHub Releases 检查最新版，可一键下载安装包并打开安装器（API 被限流时自动退回 releases.atom）
 - 0.6.2 新增：排序优化——口语新词挖掘 + 功能组合词补缺 + 字符级 bigram 整句重排，1000 条评测通过 961 → 966、top1 94.0% → 94.4%、top5 98.3% → 99.0%；可直接在 0.6.1 的菜单栏「检查更新…」里在线升级
@@ -54,7 +55,7 @@ PinyinX 就是为这五点做的：
 **还不是**：
 
 - **不是 IMK 原生输入法**。它是菜单栏辅助 App（状态栏显示「中 / 英」），通过全局按键监听 + 模拟键盘输入工作。原因：macOS 26/27 只允许 **Apple Developer ID 签名** 的第三方 IMK 输入法注册进系统输入源列表；本项目没有付费开发者证书，ad-hoc 签名的 IMK 插件系统不认。原生 IMK 版本的源码已在 `Sources/PinyinX/`，有证书后可直接切换，届时不再需要全局按键权限。
-- 不是商业级成熟输入法：没有云输入、没有皮肤商店、没有双拼/五笔/模糊音（暂时），长句里仍有少数同音歧义（见 [已知限制](#已知限制与路线图)）。
+- 不是商业级成熟输入法：没有云输入、没有皮肤商店、没有双拼/五笔，模糊音只作为误输入纠正的一类代价规则（不是独立开关），长句里仍有少数同音歧义（见 [已知限制](#已知限制与路线图)）。
 
 ## 功能特性
 
@@ -64,6 +65,7 @@ PinyinX 就是为这五点做的：
 - **特殊符号**：按 `v` 进入符号模式，`v` 列出常用符号（の ★ ☆ ♥ ✓ ℃ → …），`v` + 别名过滤：`vno` → の、`vxing` → ★、`vdui` → ✓、`vdu` → ℃；共 267 个符号（假名、希腊字母、数学/货币/序号/箭头/扑克等）
 - **搜狗用户词库导入**：菜单栏「导入搜狗词库…」支持搜狗 SGPU 备份二进制（sgpybin）与导出的文本词库（`词,拼音`、`词 拼音 词频`、纯词表自动注音、自定义短语 `nihao,1=你好`），声调、ü、连写拼音自动规范化；上万条也 O(1) 查找
 - **整句解码**：词级 bigram + beam search，`qingniyongyouxiangfabiaowenzhang` → 请你用邮箱发表文章
+- **误输入纠正**：按「音节级误击模型」把敲错的字母修回——左右邻键（S 误按成 A / D）、斜上下邻键（S→W/E/Z/X）、多按/漏按、相邻颠倒、模糊音（zh↔z、in↔ing…）都会按误击代价折成分数参与排序；能切分但切错的（`woxiangbi` → 我想你、`zeli` → 这里）和切不开的（`nihso` → 你好、`nihhaoo` → 你好、`haidilap` → 海底捞）都能纠；候选窗对小字标「修正」，正常输入零影响
 - **自绘候选窗**：跟随光标，单行/多行网格（`↓` 展开），数字键选词、`←→` 移高亮
 - **自学习用户词**：选过的词自动记住，下次同音排第一；用户词默认权重随词典尺度自动兜底
 - **用户数据迁移**：菜单栏「导出用户数据 / 导入用户数据」，合并或替换，跨机器可用
@@ -241,6 +243,18 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
 - **字符级 bigram**：`Tools/char_bigram.swift` 统计相邻汉字的条件概率 `P(c|prev) = λ·c(prev,c)/total(prev) + (1-λ)·P_uni(c)`（λ=0.7），标点/换行/英文切断上下文并记入 BOS 行，每行保留 top-32 后继（V=9,246 字、K=32，1.75 MB）。运行时只对音节数 ≥ 4 的整句候选（`n ≥ 8`）按 `score + 0.2 × charBigram.score(文本)` 重排，短词不重排，避免常用字搭配偏好压过词频（否则会出现 `jiaban → 甲板`、`kefu → 克服` 这类误伤）。
 - **二进制格式**（`data/lexicon.bin` v4，60.6 MB）：单文件 mmap；条目表 + 字符串 blob + 全拼桶哈希 + 独立简拼哈希 + CSR bigram（行偏移 / 词 id / 计数 / 行总计）+ 前缀预测桶哈希 + 符号表 + 单字默认拼音表 + 字符 bigram blob（`PYXCBG02`：chars / backoffLog / rows）。header 自 208 字节向后兼容扩展到 304 字节，v4 在 304–400 追加 96 字节扩展（字符 bigram 偏移 / 长度 / V / K）；加载 2–4 ms，运行期不解析文本；v3 词典仍可读（字符 bigram 为 nil，自动关闭重排）。
 
+### 误输入纠正（音节级误击模型，`Sources/PinyinEngine/SyllableTypoTable.swift`）
+
+- 模型是噪声信道：`最终分 = 语言模型分 − typoPenalty × 误击代价`，把「实际敲的字母 → 本来想敲的音节」的编辑代价折成分数罚分，和原候选一起排序。
+- **音节反查表**：音节是封闭集合（词典里 409 个合法音节），把每个音节「1 次误击变异」全部展开成 `实际敲的 → [(可能想打的音节, 代价)]`：左右邻键 **0.7**（如想按 S 却按了 A / D）、同手斜/上下邻键 **0.9**（S→W / E / Z / X）、远键 1.4、相邻重复键 0.5（`haoo` / `hhao`）、漏按 0.8（`go` 少了 u）、多按别的字母 0.9、相邻颠倒 0.85、模糊音 0.7（zh↔z、ch↔c、sh↔s、n↔l、in↔ing、en↔eng、an↔ang、ian↔iang、uan↔uang）。表在 App 启动后由后台线程预热（`prepareTypoCorrection()`，约 30 ms），不占词典二进制。
+- **音节网格 DP + 重解码**：输入按位置切成音节跨度，每段可走「精确音节（代价 0）」或误击表里的修正音节（按代价累加、总上限 2），剪枝后剩若干修正拼音串；每条用廉价先验（整串成词 / 两段词 / 单音节词频）估分，只取估分最高的 3 条重新走原解码器（bigram、字符 bigram 全复用），分数扣掉 `typoPenalty × 代价`（typoPenalty 默认 6.5）后与原始候选合并排序。`Candidate.typoCost` 记录误击代价，候选窗在候选后标浅色小字「修正」。
+- **三档门控**（保证正常打字几乎零开销、不误伤）：
+  - 能完整切分且最优候选每音节分高于 −6.2（`nihao`、`zhongguo`、`jintiantianqi`）：**跳过**纠错网格；
+  - 能切分但结果偏弱（`zeli`、`woxiangbi`、`zezhong`）：修正路径估分要能压过当前最优候选（留 2.6 余量）才真正重解码；
+  - 切不开：若是「正常打字还没打完」的尾巴（`zhongg`、`wox`）按部分打字门控（估分 > −9.5 且不是单纯补全最后音节才纠）；若是真误击（`nihso`、`nihhaoo`、`haidilap`）直接纠错。
+- 可调参数与调试：`PinyinXCheck` 环境变量 `PINYINX_TYPO`（0 关闭）、`PINYINX_TYPO_PENALTY`、`PINYINX_TYPO_MAXCOST`、`PINYINX_TYPO_MAXPATHS`、`PINYINX_TYPO_MINLEN`、`PINYINX_TYPO_MARGIN`、`PINYINX_TYPO_PARTIAL`、`PINYINX_TYPO_SKIP_ABOVE`、`PINYINX_TYPO_DEBUG`（打印修正路径与估分到 stderr）。
+- 边界：误击后恰好还是合法拼音、且与正确句子在语言模型上五五开时（`kaishi` 既可能是 开始 也可能是 考试；`neihanh` 的 内涵 / 内行 都高频），纠错会倾向高频词；代词同音、语料未收录的专名也纠不回来。
+
 ### 评测
 
 `Tools/eval_cases.tsv` 1000 条、11 个分类；`Tools/build_eval_cases.py` 可复现生成（幂等，原有 225 条原样保留）；`Tools/eval_lexicon.py` 跑分：
@@ -279,6 +293,25 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
   - 典型改善：`wodegoubinidexiao` → 我的狗比你的小（补入「我的/你的」等口语组合词后不再逐字扣分词惩罚，top1 正确）；`xian` 中「西安」由第 16 位升到第 3 位（地名品牌 45/45 全部进入 top5）。
 - 复现：`Tools/.venv/bin/python Tools/build_eval_cases.py && Tools/.venv/bin/python Tools/eval_lexicon.py`。脚本支持 `--cat 分类关键词`、`--failures N`（默认 30，0 = 全部）、`--verbose`；全部通过时退出码 0，有失败时退出码 1。
 
+误输入评测（`Tools/eval_typo_cases.tsv` 480 条 = 6 类误击各 80 条，由 `Tools/build_typo_cases.py` 从 1000 条评测集确定性注入 1 处误击生成）：
+
+| 评测集 | 通过 | top1 命中 | top5 命中 |
+| --- | --- | --- | --- |
+| 关闭误击纠正（0.6.2 引擎） | 4/480 | 0.8%（4/480） | 0.8%（4/480） |
+| **当前引擎（音节级误击模型）** | **337/480** | **68.5%（329/480）** | **76.5%（367/480）** |
+
+| 误击类型（各 80 条） | 通过 | top1 | top5 |
+| --- | --- | --- | --- |
+| 邻键·左右（S 误按成 A / D） | 62/80 (77.5%) | 60/80 (75.0%) | 71/80 (88.8%) |
+| 邻键·斜上下（S 误按成 W / E / Z / X） | 53/80 (66.2%) | 53/80 (66.2%) | 58/80 (72.5%) |
+| 重复键（多按一记） | 76/80 (95.0%) | 72/80 (90.0%) | 77/80 (96.2%) |
+| 漏键（少按一记） | 48/80 (60.0%) | 47/80 (58.8%) | 55/80 (68.8%) |
+| 换位（相邻颠倒） | 43/80 (53.8%) | 43/80 (53.8%) | 46/80 (57.5%) |
+| 模糊音（zh↔z、in↔ing…） | 55/80 (68.8%) | 54/80 (67.5%) | 60/80 (75.0%) |
+
+- 正常 1000 条保持 966/1000（top1 94.4% / top5 99.0%）不退化；`PinyinXCheck --bench` 平均 4.2 ms/键、p95 10.1 ms。
+- 复现：`Tools/.venv/bin/python Tools/build_typo_cases.py && Tools/.venv/bin/python Tools/eval_lexicon.py --cases Tools/eval_typo_cases.tsv`（加 `PINYINX_TYPO=0` 可对比关闭纠正的基线）。
+
 ## 从源码构建
 
 环境：macOS 14+、Xcode Command Line Tools（Swift 6 工具链即可，本机为 Swift 6.4.4 / macOS 27.3 arm64）。SwiftPM 在受限环境需加 `--disable-sandbox`。
@@ -308,6 +341,8 @@ swiftc -O Tools/char_bigram.swift -o .build/char_bigram
 Tools/.venv/bin/python Tools/pack_lexicon.py          # -> data/lexicon.bin（v4，内嵌词级 + 字符级 bigram）
 Tools/.venv/bin/python Tools/build_eval_cases.py       # 生成/补全 1000 条评测集（需 pypinyin、opencc）
 Tools/.venv/bin/python Tools/eval_lexicon.py          # 跑评测集（--cat 地名品牌 / --failures 0 / --verbose 等）
+Tools/.venv/bin/python Tools/build_typo_cases.py      # 从 1000 条评测集注入误击，生成 480 条误输入评测集
+Tools/.venv/bin/python Tools/eval_lexicon.py --cases Tools/eval_typo_cases.tsv   # 跑误输入评测
 ```
 
 > `mine_words.py` 会读取现有 `data/lexicon.tsv` 跳过已收录词，所以第一次从零构建时若还没有 lexicon.tsv 也能直接跑（只按语料统计），之后建议按上面的顺序再重建一次；`curated_chunks.tsv` 与 `build_lexicon.py` 只对有统计的组合词做「只补缺」融合。
@@ -324,7 +359,7 @@ Tools/.venv/bin/python Tools/eval_lexicon.py          # 跑评测集（--cat 地
 
 ```
 Sources/
-  PinyinEngine/    词典（mmap 二进制 / TSV）、词级 bigram 与字符级 bigram 模型（CharBigramModel.swift）、整句解码器、输入会话、搜狗词库解析（SogouDictionary.swift）
+  PinyinEngine/    词典（mmap 二进制 / TSV）、词级 bigram 与字符级 bigram 模型（CharBigramModel.swift）、音节级误击表（SyllableTypoTable.swift）、整句解码器、输入会话、搜狗词库解析（SogouDictionary.swift）
   PinyinUI/        按键→会话的 InputComposer、自绘候选窗（单行/多行网格）
   PinyinXHelper/   菜单栏辅助 App：事件拦截、光标定位、文本注入、菜单、用户数据迁移、检查更新
   PinyinX/         IMK 原生输入法（需 Developer ID 证书）
@@ -342,6 +377,8 @@ Tools/
   eval_cases.tsv     1000 条评测集（11 类，4 列：拼音/期望/判定/分类）
   build_eval_cases.py 评测集生成脚本（wordfreq 选词 + Tatoeba 整句 + pypinyin 注音，可复现）
   eval_lexicon.py    评测脚本（分类汇总 / 失败明细 / 批量调用 PinyinXCheck）
+  build_typo_cases.py 误输入评测集生成（6 类误击 × 80 条，确定性可复现）
+  eval_typo_cases.tsv 480 条误输入评测集（4 列，同 eval_cases.tsv）
 data/raw/
   curated_words.tsv    人工领域词与重点地名（267 条）
   curated_chunks.tsv   功能组合词语料计数（92 词）
@@ -356,7 +393,8 @@ scripts/           构建 / 打包 / 安装脚本
 - 形态：目前只有辅助 App 形态，需要辅助功能 + 系统与 App 保护覆盖权限；拿到 Developer ID 证书后计划切换到 `Sources/PinyinX` 的原生 IMK 输入法（届时只需在「输入法」里添加，无全局权限弹窗）。
 - 语言模型：词级 bigram 语料以影视字幕为主，字符级 bigram 再补一层相邻字搭配，但两类模型都不含语义——整句里「他/她/它」这类同音代词、以及 OOV 词（洋子、打理…）仍可能选错；计划扩语料到新闻/百科类文本、把 bigram 计数做得更精细，并考虑更大的上下文（trigram/神经网络语言模型）。
 - 自学习：目前只记住整词，尚未根据用户选择在线更新 bigram。
-- 未做（有意不做）：云输入、联想广告、统计上报、模糊音。
+- 误输入纠正：只覆盖「声响/按键层面」的误击与单层模糊音，不做整句语法级纠错；误击后仍是合法拼音且与正确句势均力敌时（如 kaishi → 开始/考试）会按高频词取值。
+- 未做（有意不做）：云输入、联想广告、统计上报、可配置的独立模糊音开关。
 - 兼容性：主要在 macOS 27.3 / arm64 上验证；macOS 14/15 与 Intel 未充分实测。
 
 ## 卸载

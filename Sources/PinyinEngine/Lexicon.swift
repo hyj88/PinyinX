@@ -778,6 +778,30 @@ public final class Lexicon {
         return k.withUTF8 { buf in isSyllableBytes(buf.baseAddress!, buf.count) }
     }
 
+    /// 返回词典里全部合法音节（升序），用于构建音节级误击反查表。
+    public func allSyllables() -> [String] {
+        if let bin = binary {
+            var result: [String] = []
+            result.reserveCapacity(syllableCount)
+            bin.data.withUnsafeBytes { raw in
+                let base = raw.baseAddress!
+                let recBase = base + bin.bucketRecordsOff
+                let keysBase = base + bin.bucketKeysOff
+                for bi in 0..<bin.bucketCount {
+                    let rec = recBase + bi * 16
+                    let flags = rec.loadUnaligned(fromByteOffset: 6, as: UInt8.self)
+                    guard flags & 1 != 0 else { continue }
+                    let keyOff = readU32(rec, 0)
+                    let keyLen = readU16(rec, 4)
+                    guard keyLen > 0 else { continue }
+                    result.append(String(decoding: UnsafeRawBufferPointer(start: keysBase + keyOff, count: keyLen), as: UTF8.self))
+                }
+            }
+            return result.sorted()
+        }
+        return syllableSet.sorted()
+    }
+
     // MARK: - 用户词库
 
     /// 加载用户词库；文件不存在不是错误。

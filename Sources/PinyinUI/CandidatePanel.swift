@@ -115,8 +115,10 @@ public final class CandidateBarView: NSView {
         return width
     }
 
-    /// 分段候选（只消耗前缀）在候选词后用浅色小字显示剩余拼音，如 "宇 shu"。
+    /// 分段候选（只消耗前缀）在候选词后用浅色小字显示剩余拼音，如 "宇 shu"；
+    /// 误输入纠正得到的候选标一个「修正」小字，提示这是按误击模型改过拼音的结果。
     private func remainderHint(for candidate: Candidate) -> String? {
+        if candidate.typoCost != nil, candidate.consumed >= rawPinyin.count { return "修正" }
         guard candidate.consumed > 0, candidate.consumed < rawPinyin.count else { return nil }
         return String(rawPinyin.dropFirst(candidate.consumed))
     }

@@ -134,6 +134,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if self.selfTest {
                     self.runSelfTest()
                 } else {
+                    // 后台预热误输入纠正索引（音节前缀 + 误击反查表），避免第一次敲错时临时构建卡顿
+                    DispatchQueue.global(qos: .utility).async { decoder.prepareTypoCorrection() }
                     self.updateStatusItem()
                 }
             }
@@ -269,6 +271,29 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 && vno == "の" && vxing.contains("★") && vxing.contains("☆")
             hlog("self-test v symbol mode -> v首=\(vTexts.first ?? "-") v共\(vTexts.count) vno=\(vno ?? "-") vxing含星=\(vxing.contains("★")) \(symOK ? "OK" : "FAIL")")
             if !symOK { ok = false }
+
+            // 误输入纠正（音节级误击模型）
+            let typoCases: [(raw: String, want: String)] = [
+                ("nihso", "你好"),       // a 误按成相邻的 s
+                ("nihhaoo", "你好"),     // 重复按键
+                ("zeli", "这里"),        // 模糊音 zh↔z
+                ("woxiangbi", "我想你"), // 能切分但切错的整句（n 按成相邻的 b）
+                ("haidilap", "海底捞"),  // 没打完尾巴掩护下的误击（o 按成相邻的 p）
+                ("nihao", "你好"),       // 正常输入不受影响
+                ("zhongguo", "中国"),
+                ("meituan", "美团"),
+            ]
+            var typoOK = true
+            var typoGot: [String] = []
+            for c in typoCases {
+                let got = dec.decode(c.raw).first?.text ?? "-"
+                typoGot.append("\(c.raw)→\(got)")
+                if got != c.want { typoOK = false }
+            }
+            let typoFlagged = dec.decode("nihso").first?.typoCost != nil
+                && dec.decode("nihao").first?.typoCost == nil
+            hlog("self-test typo correction -> \(typoGot.joined(separator: " ")) flagged=\(typoFlagged) \(typoOK && typoFlagged ? "OK" : "FAIL")")
+            if !(typoOK && typoFlagged) { ok = false }
 
             // 搜狗文本词库导入（含拼音带空格、带词频、纯词表自动注音、自定义短语）
             let sogouTmp = URL(fileURLWithPath: NSTemporaryDirectory())

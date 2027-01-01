@@ -9,12 +9,15 @@ public struct Candidate: Equatable, Sendable {
     public let score: Double
     public let pinyin: String
     public let consumed: Int
+    /// 非 nil 表示这个候选来自误输入纠正：值为误击代价（0.5 = 相邻重复键 … 1.4 = 远键），pinyin 为修正后的拼音
+    public let typoCost: Double?
 
-    public init(text: String, score: Double, pinyin: String, consumed: Int) {
+    public init(text: String, score: Double, pinyin: String, consumed: Int, typoCost: Double? = nil) {
         self.text = text
         self.score = score
         self.pinyin = pinyin
         self.consumed = consumed
+        self.typoCost = typoCost
     }
 }
 
@@ -53,6 +56,28 @@ public final class PinyinDecoder {
     public var charBigramWeight: Double = 0.2
     /// 启用字符级 bigram 重排的最小音节数（短词不重排，避免常用字组合偏好压过词频）
     public var charBigramMinSyllables: Int = 4
+    // MARK: 误输入纠正（音节级误击模型）
+    /// 是否启用误输入纠正（默认开）
+    public var typoCorrectionEnabled: Bool = true
+    /// 每次误击代价折算成的对数分惩罚（nats）：越大越保守，越不容易把正常输入改掉
+    public var typoPenalty: Double = 6.5
+    /// 允许的最大累计误击代价（2 ≈ 一句话里错两处；单处误击通常 ≤ 1.4）
+    public var typoMaxCost: Double = 2.0
+    /// 每次最多尝试几条修正路径
+    public var typoMaxPaths: Int = 3
+    /// 触发纠正的最少字母数（太短的输入只走已有的前缀预测/简拼）
+    public var typoMinLetters: Int = 3
+    /// 修正路径至少几个音节
+    public var typoMinSyllables: Int = 2
+    /// 已有精确切分时，修正路径的估分要超过「当前最优候选每音节分数 - 本余量」才值得重解码
+    public var typoGateMargin: Double = 2.6
+    /// 输入仍是「没打完的正常拼音」（如 haidilap）时，只有当修正路径每音节估分高于本值才启用纠错
+    public var typoPartialBaseline: Double = -9.5
+    /// 精确切分的最优候选每音节分高于本值时，说明当前输入已经很有把握，直接跳过纠错网格（省延迟）
+    public var typoSkipAboveBaseline: Double = -6.2
+    /// 懒加载的音节误击反查表
+    private var typoTable: SyllableTypoTable?
+    private let typoTableLock = NSLock()
     /// 预计算的 1 / 总词频，用于线性域一元概率 P_uni = freq × invTotal
     private let invTotal: Double
     /// 返回的完整候选最大数（引擎保留，UI 再分页）。
@@ -105,6 +130,8 @@ public final class PinyinDecoder {
         var hasWord: Bool
         /// 路径最后一个词的 bigram 词表 id（-1 表示句首或不在 bigram 词表）
         var lastBigramId: Int32
+        /// 非 nil 表示该候选经由误输入纠正得到，值为误击代价
+        var typoCost: Double? = nil
     }
 
     /// 输入只接受 a-z；含其他字符时返回空候选。
@@ -117,7 +144,8 @@ public final class PinyinDecoder {
         }
     }
 
-    private func decode(bytes: UnsafePointer<UInt8>, n: Int) -> [Candidate] {
+    /// 对原始字母串跑一遍分词 Beam Search，返回每个前缀位置上的候选路径。
+    private func buildBeams(bytes: UnsafePointer<UInt8>, n: Int) -> [[Partial]] {
         var beams = [[Partial]](repeating: [], count: n + 1)
         beams[0] = [Partial(score: 0, text: "", pinyin: "", hasWord: false, lastBigramId: -2)]
 
@@ -180,7 +208,10 @@ public final class PinyinDecoder {
                 }
             }
         }
+        return beams
+    }
 
+    private func decode(bytes: UnsafePointer<UInt8>, n: Int) -> [Candidate] {
         // 候选分层：
         // - 单音节输入（如 xian）：按分数直接排；
         // - 多音节输入：真词候选（页 1，最多 9 个）→ 分段候选（可逐字选）→ 纯单字硬凑的完整候选。
@@ -189,16 +220,43 @@ public final class PinyinDecoder {
         if rawString.first == "v" {
             return symbolCandidates(rawString)
         }
+        let beams = buildBeams(bytes: bytes, n: n)
         let prefix = prefixCandidates(bytes: bytes, n: n, beams: beams)
         let isSingleSyllable = lexicon.isSyllable(rawString)
         let trimmedFull = trim(beams[n], to: 128)
         // 字符级 bigram 重排：只对整句（音节数够多）生效，修正「正在河水/正在喝水」「比拟的小/比你的小」这类局部搭配
-        var full = trimmedFull
-        if let cb = lexicon.charBigram, charBigramWeight > 0,
-           n >= 8, syllableCount(bytes: bytes, n: n) >= charBigramMinSyllables {
-            full = trimmedFull.map { p in (p, p.score + charBigramWeight * cb.score(p.text)) }
-                .sorted { $0.1 > $1.1 }
-                .map { $0.0 }
+        let minSyllables = syllableCount(bytes: bytes, n: n)
+        var full = rerankCharBigram(trimmedFull, letterCount: n, syllables: minSyllables)
+        // 误输入纠正：按「音节级误击模型」把敲错的字母修正后重新解码，代价折成分数罚分，与原候选一起排序。
+        // 两档门控：
+        // 1) 输入切不开（minSyllables == 0）：若还是「正常打字没打完」的尾巴（如 zhongg）就跳过，否则必然纠错；
+        // 2) 输入能切分（如 zeli / woxiangbi）：先让修正路径用廉价先验估分，只有估分能压过当前最优候选的才真正重解码，
+        //    正常输入（nihao / zhongguo）的修正路径估分都更差，不会触发重解码，只有一次很轻的网格 DP。
+        if typoCorrectionEnabled, !isSingleSyllable, n >= typoMinLetters {
+            let typingPrefix = isTypingPrefix(bytes: bytes, n: n)
+            // 三档：
+            // - 能切分（minSyllables > 0）：用当前最优候选的每音节分做基准；
+            // - 切不开且不是正常打字（真误击）：全部修正路径都值得重解码；
+            // - 切不开但看起来是「还没打完」（如 haidilap）：只有修正估分足够强的才启用。
+            var baseline: Double? = nil
+            var proceed = true
+            var rejectCompletion = false
+            if minSyllables > 0 {
+                baseline = full.isEmpty ? nil : full[0].score / Double(max(1, minSyllables))
+                if let b = baseline, b > typoSkipAboveBaseline { proceed = false }
+            } else if typingPrefix {
+                baseline = typoPartialBaseline
+                rejectCompletion = true
+            }
+            if proceed {
+                let corrected = typoCorrectedPartials(bytes: bytes, n: n, baselinePerSyllable: baseline,
+                                                      rejectPrefixCompletion: rejectCompletion)
+                if !corrected.isEmpty {
+                    full.append(contentsOf: corrected)
+                    full.sort { $0.score > $1.score }
+                    if full.count > 160 { full.removeLast(full.count - 160) }
+                }
+            }
         }
         // 未完成拼音预测：n → 你好/你/年…，nih → 你好；
         // 输入已是完整音节（ni）时只取以该音节为首音节的词（你好/你们/你的…），避免 年(nian) 这类字母前缀巧合混进来
@@ -231,7 +289,7 @@ public final class PinyinDecoder {
             let predictionInsertAt = 3
             for p in full {
                 guard added < maxCandidates else { break }
-                let c = Candidate(text: p.text, score: p.score, pinyin: p.pinyin, consumed: n)
+                let c = Candidate(text: p.text, score: p.score, pinyin: p.pinyin, consumed: n, typoCost: p.typoCost)
                 let before = result.count
                 appendUnique(c)
                 if result.count > before { added += 1 }
@@ -248,7 +306,7 @@ public final class PinyinDecoder {
             var strongFull: [Candidate] = []
             var weakFull: [Candidate] = []
             for p in full {
-                let c = Candidate(text: p.text, score: p.score, pinyin: p.pinyin, consumed: n)
+                let c = Candidate(text: p.text, score: p.score, pinyin: p.pinyin, consumed: n, typoCost: p.typoCost)
                 if p.hasWord {
                     strongFull.append(c)
                 } else {
@@ -431,6 +489,244 @@ public final class PinyinDecoder {
             }
         }
         return dp[n] >= inf ? 0 : dp[n]
+    }
+
+    // MARK: - 误输入纠正（音节级误击模型）
+
+    /// 字符级 bigram 重排（只对音节数够多的整句生效；短词不重排，避免常用字组合偏好压过词频）
+    private func rerankCharBigram(_ list: [Partial], letterCount: Int, syllables: Int) -> [Partial] {
+        guard let cb = lexicon.charBigram, charBigramWeight > 0,
+              letterCount >= 8, syllables >= charBigramMinSyllables else { return list }
+        return list.map { p in (p, p.score + charBigramWeight * cb.score(p.text)) }
+            .sorted { $0.1 > $1.1 }
+            .map { $0.0 }
+    }
+
+    /// 音节前缀集合（轻量，只由 409 个音节生成；用于判断输入是否处于「正常打字、还没打完」的状态）
+    private var syllablePrefixCache: Set<String>?
+    private func ensureSyllablePrefixes() -> Set<String> {
+        typoTableLock.lock()
+        defer { typoTableLock.unlock() }
+        if let cached = syllablePrefixCache { return cached }
+        var set = Set<String>()
+        set.reserveCapacity(4096)
+        for s in lexicon.allSyllables() {
+            var cur = ""
+            for ch in s {
+                cur.append(ch)
+                set.insert(cur)
+            }
+        }
+        syllablePrefixCache = set
+        return set
+    }
+
+    /// 预热误输入纠正所需的索引（音节前缀集合 + 音节误击反查表，约几十毫秒）。
+    /// App 可在启动后在后台线程调用，避免用户第一次敲错时临时构建造成卡顿。
+    public func prepareTypoCorrection() {
+        guard typoCorrectionEnabled else { return }
+        _ = ensureSyllablePrefixes()
+        _ = ensureTypoTable()
+    }
+
+    /// 输入是否还能解释为「若干个完整音节 + 一个尚未打完的音节前缀」。
+    /// 正常打字（nihao / zhongg / wox）都返回 true；敲错键导致切不开（nihso / zhonggo / nhao）返回 false。
+    private func isTypingPrefix(bytes: UnsafePointer<UInt8>, n: Int) -> Bool {
+        let prefixes = ensureSyllablePrefixes()
+        let maxSyl = lexicon.maxSyllableLength
+        var reachable = [Bool](repeating: false, count: n + 1)
+        reachable[0] = true
+        for i in 0..<n where reachable[i] {
+            let maxLen = min(maxSyl, n - i)
+            if maxLen > 0 {
+                for len in 1...maxLen where lexicon.isSyllableBytes(bytes + i, len) {
+                    reachable[i + len] = true
+                }
+            }
+            let tailLen = n - i
+            if tailLen <= maxSyl {
+                let tail = String(decoding: UnsafeBufferPointer(start: bytes + i, count: tailLen), as: UTF8.self)
+                if prefixes.contains(tail) { return true }
+            }
+        }
+        return reachable[n]
+    }
+
+    /// 修正路径的廉价语言先验（不跑 beam，只用词桶查询估一个对数分，量纲与解码打分一致）：
+    /// 整串能成词用该词词频；否则尝试按音节切成两段词；再否则按每个音节单字词频累加。
+    private func cheapPathPrior(_ parts: [String]) -> Double {
+        let lt = logTotal
+        if let top = lexicon.lookup(parts.joined())?.first {
+            return log(top.freq) - lt
+        }
+        var best = -Double.infinity
+        if parts.count >= 2 {
+            for k in 1..<parts.count {
+                let a = parts[0..<k].joined()
+                let b = parts[k...].joined()
+                if let ea = lexicon.lookup(a)?.first, let eb = lexicon.lookup(b)?.first {
+                    best = max(best, log(ea.freq) + log(eb.freq) - 2 * lt)
+                }
+            }
+        }
+        if best > -Double.infinity { return best }
+        var sum = 0.0
+        var hit = 0
+        for s in parts {
+            if let e = lexicon.lookup(s)?.first {
+                sum += log(e.freq) - lt
+                hit += 1
+            }
+        }
+        return hit > 0 ? sum : -100
+    }
+
+    /// 懒加载音节误击反查表（只在实际需要纠错时才构建，避免拖慢启动）
+    private func ensureTypoTable() -> SyllableTypoTable {
+        typoTableLock.lock()
+        defer { typoTableLock.unlock() }
+        if let t = typoTable { return t }
+        let t = SyllableTypoTable(syllables: lexicon.allSyllables())
+        typoTable = t
+        return t
+    }
+
+    private struct TypoPath {
+        let canonical: String
+        let cost: Double
+        let syllableCount: Int
+        /// 最后一步是否只是「把没打完的音节补全」（原样前缀 → 更长音节），例如 zhongg → zhongge
+        let prefixCompletion: Bool
+    }
+
+    private struct TypoState {
+        let cost: Double
+        let parts: [String]
+        let canonical: String
+        var tailSpan: String = ""
+        var tailSyllable: String = ""
+    }
+
+    /// 把某条修正后的拼音串重新解码，得到完整候选并扣掉误击代价；返回的候选带 typoCost。
+    private func typoCorrectedPartials(bytes: UnsafePointer<UInt8>, n: Int, baselinePerSyllable: Double?,
+                                       rejectPrefixCompletion: Bool = false) -> [Partial] {
+        let raw = Array(UnsafeBufferPointer(start: bytes, count: n))
+        let paths = syllableCorrectionPaths(raw, baselinePerSyllable: baselinePerSyllable,
+                                            rejectPrefixCompletion: rejectPrefixCompletion)
+        guard !paths.isEmpty else { return [] }
+        var out: [Partial] = []
+        out.reserveCapacity(96)
+        for path in paths {
+            let cbytes = Array(path.canonical.utf8)
+            let ccount = cbytes.count
+            guard ccount >= 2 else { continue }
+            let cbeams = cbytes.withUnsafeBufferPointer { buf -> [[Partial]] in
+                buildBeams(bytes: buf.baseAddress!, n: ccount)
+            }
+            var list = trim(cbeams[ccount], to: 64)
+            guard !list.isEmpty else { continue }
+            list = rerankCharBigram(list, letterCount: ccount, syllables: path.syllableCount)
+            let penalty = typoPenalty * path.cost
+            for var p in list {
+                p.score -= penalty
+                p.typoCost = path.cost
+                out.append(p)
+            }
+        }
+        out.sort { $0.score > $1.score }
+        if out.count > 96 { out.removeLast(out.count - 96) }
+        return out
+    }
+
+    /// 在「音节网格」上做 DP：每个位置可以按精确音节（代价 0）或误击表中的修正音节（带代价）前进，
+    /// 返回代价最小的若干条修正拼音串（不含代价 0 的原串）。
+    private func syllableCorrectionPaths(_ raw: [UInt8], baselinePerSyllable: Double?,
+                                         rejectPrefixCompletion: Bool = false) -> [TypoPath] {
+        let n = raw.count
+        guard n >= typoMinLetters, typoMaxCost > 0, typoMaxPaths > 0 else { return [] }
+        let table = ensureTypoTable()
+        let maxSpan = min(lexicon.maxSyllableLength + 1, n)
+        guard maxSpan >= 1 else { return [] }
+
+        var dp = [[TypoState]](repeating: [], count: n + 1)
+        dp[0] = [TypoState(cost: 0, parts: [], canonical: "")]
+        let perPosLimit = 24
+        let eps = 1e-9
+
+        func prune(_ j: Int) {
+            let list = dp[j]
+            guard list.count > perPosLimit else { return }
+            // 同一修正串只留代价最低的一条
+            var best: [String: TypoState] = [:]
+            best.reserveCapacity(list.count)
+            for st in list {
+                if let old = best[st.canonical] {
+                    if st.cost < old.cost { best[st.canonical] = st }
+                } else {
+                    best[st.canonical] = st
+                }
+            }
+            let sorted = best.values.sorted { $0.cost == $1.cost ? $0.canonical < $1.canonical : $0.cost < $1.cost }
+            dp[j] = Array(sorted.prefix(perPosLimit))
+        }
+
+        for i in 0..<n {
+            prune(i)
+            let states = dp[i]
+            guard !states.isEmpty else { continue }
+            let spanLimit = min(maxSpan, n - i)
+            for len in 1...spanLimit {
+                let j = i + len
+                let span = String(decoding: raw[i..<j], as: UTF8.self)
+                let exact = lexicon.isSyllable(span)
+                let alts = table.corrections(for: span)
+                if !exact && alts == nil { continue }
+                for st in states {
+                    if exact {
+                        dp[j].append(TypoState(cost: st.cost, parts: st.parts + [span], canonical: st.canonical + span,
+                                               tailSpan: span, tailSyllable: span))
+                    }
+                    if let alts {
+                        for alt in alts {
+                            let c = st.cost + alt.cost
+                            guard c <= typoMaxCost + eps else { continue }
+                            dp[j].append(TypoState(cost: c, parts: st.parts + [alt.syllable], canonical: st.canonical + alt.syllable,
+                                                   tailSpan: span, tailSyllable: alt.syllable))
+                        }
+                    }
+                }
+                if dp[j].count > perPosLimit * 4 { prune(j) }
+            }
+        }
+        prune(n)
+
+        let rawString = String(decoding: raw, as: UTF8.self)
+        var candidates: [(path: TypoPath, estimate: Double)] = []
+        var seen = Set<String>()
+        for st in dp[n] {
+            guard st.cost > 1e-6, st.cost <= typoMaxCost + eps else { continue }
+            guard st.parts.count >= typoMinSyllables, st.canonical != rawString else { continue }
+            guard seen.insert(st.canonical).inserted else { continue }
+            // 部分打字门控下，排除「只是把最后一个没打完的音节补全」的路径（那是正常继续打字，不是误击）
+            let prefixCompletion = st.tailSyllable.count > st.tailSpan.count && st.tailSyllable.hasPrefix(st.tailSpan)
+            if rejectPrefixCompletion && prefixCompletion { continue }
+            let prior = cheapPathPrior(st.parts)
+            // 估分 = 每音节平均语言先验 - 误击罚分；用来在众多修正路径里挑最值得解码的几条
+            let estimate = prior / Double(st.parts.count) - typoPenalty * st.cost
+            candidates.append((TypoPath(canonical: st.canonical, cost: st.cost, syllableCount: st.parts.count,
+                                        prefixCompletion: prefixCompletion), estimate))
+        }
+        candidates.sort { $0.estimate > $1.estimate || ($0.estimate == $1.estimate && $0.path.canonical < $1.path.canonical) }
+        // 有精确切分时只在估分能压过当前最优候选时才算「值得重解码」（留 typoGateMargin 的余量）
+        let threshold = baselinePerSyllable.map { $0 - typoGateMargin }
+        let qualified = candidates.filter { c in threshold == nil || c.estimate > threshold! }
+        if ProcessInfo.processInfo.environment["PINYINX_TYPO_DEBUG"] != nil {
+            FileHandle.standardError.write("TYPO baseline=\(baselinePerSyllable.map { String(format: "%.2f", $0) } ?? "nil") paths=\(candidates.count) qualified=\(qualified.count)\n".data(using: .utf8)!)
+            for c in candidates.prefix(8) {
+                FileHandle.standardError.write(String(format: "TYPO path cost=%.2f est=%.2f syl=%d %@%@\n", c.path.cost, c.estimate, c.path.syllableCount, c.path.canonical, threshold == nil || c.estimate > threshold! ? " *" : "").data(using: .utf8)!)
+            }
+        }
+        return Array(qualified.prefix(typoMaxPaths).map { $0.path })
     }
 
     private func trim(_ list: [Partial], to limit: Int) -> [Partial] {
