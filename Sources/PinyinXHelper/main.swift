@@ -44,7 +44,7 @@ if CommandLine.arguments.contains("--check-update") {
                 let dest = UpdateChecker.updatesDirectory.appendingPathComponent(name)
                 let handle = UpdateChecker.DownloadHandle()
                 var lastPrint: Int64 = 0
-                let fileURL = try await UpdateChecker.download(pkg, to: dest, handle: handle) { written, total in
+                let fileURL = try await UpdateChecker.download(pkg, to: dest, expectedSize: release.pkgSize, handle: handle) { written, total in
                     // 每变化 20% 打一行进度（CLI 日志不要太吵）
                     let pct = total > 0 ? written * 100 / total : 0
                     if pct >= lastPrint + 20 || written == total {

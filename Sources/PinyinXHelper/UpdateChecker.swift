@@ -44,6 +44,7 @@ enum UpdateChecker {
         case downloadFailed(Int)
         case cancelled
         case incomplete
+        case sizeMismatch(expected: Int64, actual: Int64)
         case fetchFailed(api: String, atom: String)
 
         var errorDescription: String? {
@@ -62,6 +63,8 @@ enum UpdateChecker {
                 return "已取消下载。"
             case .incomplete:
                 return "安装包下载不完整（网络连接中断），可重新点「下载并安装」再试。"
+            case .sizeMismatch(let expected, let actual):
+                return "安装包大小校验失败（期望 \(expected) 字节，实际 \(actual) 字节），文件不完整或已变化，请重新下载。"
             case .fetchFailed(let api, let atom):
                 return "无法从 GitHub 获取版本信息。\nAPI：\(api)\n备用源：\(atom)"
             }
@@ -159,8 +162,13 @@ enum UpdateChecker {
         // Atom feed 不含附件列表：按 Release 的固定命名约定探测安装包是否存在
         let candidate = URL(string: "https://github.com/\(owner)/\(repo)/releases/download/\(release.tag)/PinyinX-\(release.version).pkg")
         var pkgURL: URL?
-        if let candidate, await probeAssetExists(candidate) {
-            pkgURL = candidate
+        var pkgSize: Int64?
+        if let candidate {
+            let probe = await probeAsset(candidate)
+            if probe.exists {
+                pkgURL = candidate
+                pkgSize = probe.size
+            }
         }
         release = ReleaseInfo(
             version: release.version,
@@ -169,14 +177,14 @@ enum UpdateChecker {
             notes: release.notes,
             htmlURL: release.htmlURL,
             pkgURL: pkgURL,
-            pkgSize: nil,
+            pkgSize: pkgSize,
             pkgName: pkgURL?.lastPathComponent
         )
         return release
     }
 
-    /// HEAD 探测附件是否存在（跟随重定向到对象存储）
-    private static func probeAssetExists(_ url: URL) async -> Bool {
+    /// HEAD 探测附件是否存在（跟随重定向到对象存储），顺带取回文件大小（取不到为 nil）
+    private static func probeAsset(_ url: URL) async -> (exists: Bool, size: Int64?) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 20
@@ -187,10 +195,13 @@ enum UpdateChecker {
         request.setValue("PinyinX/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         do {
             let (_, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return false }
-            return (200..<400).contains(http.statusCode)
+            guard let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode) else {
+                return (false, nil)
+            }
+            let length = http.expectedContentLength
+            return (true, length > 0 ? length : nil)
         } catch {
-            return false
+            return (false, nil)
         }
     }
 
@@ -360,28 +371,6 @@ enum UpdateChecker {
 
     // MARK: - 下载
 
-    /// 下载进度回调（后台队列调用）
-    final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate {
-        private let onProgress: (Int64, Int64) -> Void
-
-        init(onProgress: @escaping (Int64, Int64) -> Void) {
-            self.onProgress = onProgress
-        }
-
-        func urlSession(
-            _ session: URLSession,
-            downloadTask: URLSessionDownloadTask,
-            didWriteData bytesWritten: Int64,
-            totalBytesWritten: Int64,
-            totalBytesExpectedToWrite: Int64
-        ) {
-            onProgress(totalBytesWritten, totalBytesExpectedToWrite)
-        }
-
-        // async download(for:delegate:) 自己处理临时文件，这里无需动作
-        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
-    }
-
     /// 更新安装包的保存目录（放缓存目录，避免触发「下载文件夹」权限弹窗）
     static var updatesDirectory: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -412,6 +401,56 @@ enum UpdateChecker {
         }
     }
 
+    /// 下载响应对应的落盘方式（200 / 206 + Content-Range 的判定结果，单独拆出便于自检）
+    enum RangeResponse: Equatable {
+        /// 200：服务端忽略 Range（或本来就没带 Range），清空临时文件从头写
+        case full(expectedTotal: Int64)
+        /// 206 但从字节 0 开始：同样清空从头写；总量取 Content-Range 的 total，而不是本段长度
+        case restart(expectedTotal: Int64)
+        /// 206 从请求的偏移继续写
+        case resume(baseOffset: Int64, expectedTotal: Int64)
+        /// 206 但 Content-Range 缺失/损坏/起点不对：本轮放弃
+        case reject
+    }
+
+    /// 解析 Content-Range: `bytes <start>-<end>/<total>`；格式不对或 total 缺失返回 nil
+    static func parseContentRange(_ header: String?) -> (start: Int64, end: Int64, total: Int64)? {
+        guard let header else { return nil }
+        let trimmed = header.trimmingCharacters(in: .whitespaces)
+        guard trimmed.lowercased().hasPrefix("bytes ") else { return nil }
+        let rest = trimmed.dropFirst(6)
+        let parts = rest.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let span = parts[0].split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard span.count == 2,
+              let start = Int64(span[0].trimmingCharacters(in: .whitespaces)),
+              let end = Int64(span[1].trimmingCharacters(in: .whitespaces)),
+              let total = Int64(parts[1].trimmingCharacters(in: .whitespaces)),
+              start >= 0, end >= start, total > end else { return nil }
+        return (start, end, total)
+    }
+
+    /// 根据状态码与 Content-Range 判定下载响应类型。关键点：206 一律必须带合法 Content-Range，
+    /// 且总量用 total（整文件大小），不能用本段长度 http.expectedContentLength 冒充。
+    static func resolveRangeResponse(
+        statusCode: Int,
+        contentRangeHeader: String?,
+        expectedContentLength: Int64,
+        requestedOffset: Int64
+    ) -> RangeResponse {
+        if statusCode == 200 {
+            return .full(expectedTotal: expectedContentLength > 0 ? expectedContentLength : -1)
+        }
+        guard statusCode == 206, let range = parseContentRange(contentRangeHeader) else {
+            return .reject
+        }
+        if range.start == 0 {
+            return .restart(expectedTotal: range.total)
+        }
+        guard range.start == requestedOffset else { return .reject }
+        return .resume(baseOffset: range.start, expectedTotal: range.total)
+    }
+
     /// 下载安装包到 destination，返回落地后的文件 URL；可用 handle.cancel() 中止
     ///
     /// 网络不稳（连接被中间设备重置、超时）时的策略：
@@ -419,9 +458,11 @@ enum UpdateChecker {
     /// - 下一轮带 HTTP `Range: bytes=<已收字节>-` 续传（GitHub 对象存储支持 206）；
     /// - 只要某一轮还在收到数据就一直续传（最多 40 轮）；连续 3 轮一个字节都没收到才放弃；
     /// - 取消或最终失败会清理临时文件；服务端忽略 Range（返回 200）时自动从头覆盖重下。
+    /// - expectedSize 非空时（Release 附件声明的字节数）落地前会校验文件大小，对不上绝不当成完成。
     static func download(
         _ url: URL,
         to destination: URL,
+        expectedSize: Int64? = nil,
         handle: DownloadHandle,
         onProgress: ((_ downloaded: Int64, _ total: Int64) -> Void)? = nil
     ) async throws -> URL {
@@ -437,20 +478,39 @@ enum UpdateChecker {
         for round in 0..<40 {
             let before = fm.fileExists(atPath: partial.path) ? fileSize(partial) : 0
             do {
-                let outcome = try await downloadRound(url, partial: partial, startOffset: before, handle: handle, onProgress: onProgress)
+                let outcome = try await downloadRound(url, partial: partial, startOffset: before, expectedSize: expectedSize, handle: handle, onProgress: onProgress)
                 switch outcome {
                 case .complete:
-                    if fm.fileExists(atPath: destination.path) {
-                        try? fm.removeItem(at: destination)
+                    let produced = fm.fileExists(atPath: partial.path) ? fileSize(partial) : 0
+                    if let expectedSize, expectedSize > 0, produced != expectedSize {
+                        if produced > expectedSize {
+                            // 比声明还大：多半是错误页面/换了附件，重试无意义，直接报错
+                            try? fm.removeItem(at: partial)
+                            throw UpdateError.sizeMismatch(expected: expectedSize, actual: produced)
+                        }
+                        // 偏短：保留临时文件，下一轮按 Range 续传补齐
+                        lastError = UpdateError.incomplete
+                    } else {
+                        if fm.fileExists(atPath: destination.path) {
+                            try? fm.removeItem(at: destination)
+                        }
+                        try fm.moveItem(at: partial, to: destination)
+                        return destination
                     }
-                    try fm.moveItem(at: partial, to: destination)
-                    return destination
                 case .incomplete:
                     lastError = UpdateError.incomplete
                 }
             } catch UpdateError.cancelled {
                 try? fm.removeItem(at: partial)
                 throw UpdateError.cancelled
+            } catch let error as UpdateError {
+                switch error {
+                case .sizeMismatch, .cancelled:
+                    try? fm.removeItem(at: partial)
+                    throw error
+                default:
+                    lastError = error
+                }
             } catch {
                 lastError = error
                 if !isTransientNetworkError(error) {
@@ -499,13 +559,14 @@ enum UpdateChecker {
         _ url: URL,
         partial: URL,
         startOffset: Int64,
+        expectedSize: Int64?,
         handle: DownloadHandle,
         onProgress: ((Int64, Int64) -> Void)?
     ) async throws -> DownloadOutcome {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 900
-        let delegate = StreamDownloadDelegate(partial: partial, requestedOffset: startOffset, onProgress: onProgress)
+        let delegate = StreamDownloadDelegate(partial: partial, requestedOffset: startOffset, expectedSize: expectedSize, onProgress: onProgress)
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
@@ -530,6 +591,8 @@ enum UpdateChecker {
     private final class StreamDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let partial: URL
         private let requestedOffset: Int64
+        /// Release 附件声明的字节数（取不到为 nil）；服务端没给总量时作兜底校验
+        private let expectedSize: Int64?
         private let onProgress: ((Int64, Int64) -> Void)?
         private let fm = FileManager.default
         private var fileHandle: FileHandle?
@@ -541,9 +604,10 @@ enum UpdateChecker {
         private var task: URLSessionDataTask?
         private var didFinish = false
 
-        init(partial: URL, requestedOffset: Int64, onProgress: ((Int64, Int64) -> Void)?) {
+        init(partial: URL, requestedOffset: Int64, expectedSize: Int64?, onProgress: ((Int64, Int64) -> Void)?) {
             self.partial = partial
             self.requestedOffset = requestedOffset
+            self.expectedSize = expectedSize
             self.onProgress = onProgress
         }
 
@@ -577,30 +641,19 @@ enum UpdateChecker {
                 return
             }
 
-            // 解析 206 响应里的 Content-Range: bytes <start>-<end>/<total>
-            var rangeStart: Int64 = 0
-            var rangeTotal: Int64 = -1
-            if let contentRange = http.value(forHTTPHeaderField: "Content-Range") {
-                let fields = contentRange.components(separatedBy: " ")
-                if fields.count == 2 {
-                    let spanAndTotal = fields[1].components(separatedBy: "/")
-                    if spanAndTotal.count == 2 {
-                        let span = spanAndTotal[0].components(separatedBy: "-")
-                        if let s = span.first.flatMap({ Int64($0.trimmingCharacters(in: .whitespaces)) }) {
-                            rangeStart = s
-                        }
-                        if let t = Int64(spanAndTotal[1].trimmingCharacters(in: .whitespaces)) {
-                            rangeTotal = t
-                        }
-                    }
-                }
-            }
-
-            let isFullResponse = (statusCode == 200) || (rangeStart == 0)
-            if isFullResponse {
-                // 服务端忽略 Range 或本来就该从头下：清空临时文件，从 0 写
+            // 200 / 206 的落盘方式统一由 resolveRangeResponse 判定：
+            // 206 必须带合法 Content-Range，且总量取整文件大小（range.total），绝不能用本段长度 http.expectedContentLength。
+            let resolution = UpdateChecker.resolveRangeResponse(
+                statusCode: statusCode,
+                contentRangeHeader: http.value(forHTTPHeaderField: "Content-Range"),
+                expectedContentLength: http.expectedContentLength,
+                requestedOffset: requestedOffset
+            )
+            switch resolution {
+            case .full(let total), .restart(let total):
+                // 服务端忽略 Range、本来就从 0 开始、或 206 返回的就是从 0 起的一段：清空临时文件，从 0 写
                 baseOffset = 0
-                expectedTotal = http.expectedContentLength
+                expectedTotal = total > 0 ? total : (expectedSize ?? -1)
                 do {
                     if fm.fileExists(atPath: partial.path) {
                         try fm.removeItem(at: partial)
@@ -616,19 +669,32 @@ enum UpdateChecker {
                     finish(.failure(error))
                     return
                 }
-            } else if rangeStart == requestedOffset {
+            case .resume(let base, let total):
                 // 正常续传：接着已有文件往后写
-                baseOffset = requestedOffset
-                expectedTotal = rangeTotal
-                guard fm.fileExists(atPath: partial.path), let handle = try? FileHandle(forWritingTo: partial) else {
+                guard base == requestedOffset,
+                      fm.fileExists(atPath: partial.path),
+                      let handle = try? FileHandle(forWritingTo: partial) else {
                     completionHandler(.cancel)
                     finish(.success(.incomplete))
                     return
                 }
-                try? handle.seekToEnd()
+                let existing = (try? handle.seekToEnd()) ?? 0
+                guard existing == UInt64(base) else {
+                    // 临时文件长度和服务端返回的起点对不上：本轮作废，下一轮按文件实际长度重新请求
+                    try? handle.close()
+                    completionHandler(.cancel)
+                    finish(.success(.incomplete))
+                    return
+                }
+                baseOffset = base
+                expectedTotal = total > 0 ? total : (expectedSize ?? -1)
                 fileHandle = handle
-            } else {
-                // 返回的区间不是我们要的起点：放弃这一轮
+            case .reject:
+                // 206 但 Content-Range 缺失/损坏/起点不对：不能把这一轮当成完成；
+                // 如果之前已有临时文件，删掉让下一轮从 0 重新下（避免一直拿残缺区间续传）
+                if requestedOffset > 0 {
+                    try? fm.removeItem(at: partial)
+                }
                 completionHandler(.cancel)
                 finish(.success(.incomplete))
                 return
@@ -662,8 +728,13 @@ enum UpdateChecker {
             }
             if expectedTotal > 0 {
                 finish(.success(baseOffset + received >= expectedTotal ? .complete : .incomplete))
-            } else {
+            } else if statusCode == 200 {
+                // 200 且服务端没给 Content-Length（chunked 等）：HTTP 正常收完才算完整；
+                // 若 Release 声明了 expectedSize，外层 download() 落地前还会再比对一次文件大小
                 finish(.success(received > 0 ? .complete : .incomplete))
+            } else {
+                // 206 却没有任何总量信息：宁可当不完整让外层重试，也不能把一段当成整包
+                finish(.success(.incomplete))
             }
         }
 
@@ -676,10 +747,14 @@ enum UpdateChecker {
         }
     }
 
-    /// 下载保存的本地文件名（去掉路径成分，防目录穿越）
+    /// 下载保存的本地文件名：把 `\` 也当路径分隔符，只取最后一段；
+    /// 空 / `.` / `..` / 含控制字符的结果一律退回 fallback（防目录穿越与非法文件名）
     static func safeFileName(_ raw: String?, fallback: String) -> String {
-        let name = (raw ?? "").components(separatedBy: "/").last ?? ""
-        return name.isEmpty ? fallback : name
+        let normalized = (raw ?? "").replacingOccurrences(of: "\\", with: "/")
+        let last = normalized.components(separatedBy: "/").last(where: { !$0.isEmpty }) ?? ""
+        let cleaned = String(last.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
+        if cleaned.isEmpty || cleaned == "." || cleaned == ".." { return fallback }
+        return cleaned
     }
 
     // MARK: - 展示辅助

@@ -283,13 +283,20 @@ public final class Lexicon {
         guard abbrHashSize == 0 || (abbrHashSize & (abbrHashSize - 1)) == 0 else { throw LoadError.invalid }
         guard prefixHashSize == 0 || (prefixHashSize & (prefixHashSize - 1)) == 0 else { throw LoadError.invalid }
         try checkRange(entryRecordsOff, entryCount * 20)
+        try checkRange(blobOff, 0)
         try checkRange(bucketRecordsOff, bucketCount * 16)
         try checkRange(hashTableOff, hashSize * 4)
+        try checkRange(bucketKeysOff, 0)
+        try checkRange(bucketItemsOff, 0)
         try checkRange(abbrRecordsOff, abbrCount * 16)
         try checkRange(abbrHashOff, abbrHashSize * 4)
+        try checkRange(abbrKeysOff, 0)
+        try checkRange(abbrItemsOff, 0)
         if prefixCount > 0 {
+            guard prefixHashSize > 0 else { throw LoadError.invalid }
             try checkRange(prefixRecordsOff, prefixCount * 16)
             try checkRange(prefixHashOff, prefixHashSize * 4)
+            try checkRange(prefixKeysOff, 0)
             try checkRange(prefixItemsOff, prefixItemsCount * 4)
         }
         try checkRange(symbolsOff, symbolsLen)
@@ -849,16 +856,58 @@ public final class Lexicon {
         return true
     }
 
+    /// 按权重降序取前 limit 个用户词（避免导入上万条词库后每次展开菜单都做全量排序）
+    public func topUserWords(limit: Int) -> [(word: String, pinyin: String, freq: Double)] {
+        guard limit > 0, !userWords.isEmpty else { return [] }
+        if userWords.count <= limit { return userWordList }
+        var top: [(word: String, pinyin: String, freq: Double)] = []
+        top.reserveCapacity(limit + 1)
+        var threshold = -Double.infinity
+        for (word, info) in userWords {
+            if top.count == limit && info.freq <= threshold { continue }
+            var idx = top.count
+            while idx > 0 && top[idx - 1].freq < info.freq {
+                idx -= 1
+            }
+            top.insert((word: word, pinyin: info.pinyin, freq: info.freq), at: idx)
+            if top.count > limit {
+                top.removeLast()
+            }
+            threshold = top.last?.freq ?? -Double.infinity
+        }
+        return top
+    }
+
+    /// 用户词库的原始记录快照（O(n) 复制、不排序；排序与写盘交给后台线程，避免主线程卡顿）
+    public func snapshotUserDictionaryRecords() -> [(word: String, pinyin: String, freq: Double)] {
+        userWords.map { (word: $0.key, pinyin: $0.value.pinyin, freq: $0.value.freq) }
+    }
+
+    /// 把记录快照按权重降序序列化成 TSV（纯函数，线程安全，可在后台队列调用）
+    public static func serializeUserDictionary(_ records: [(word: String, pinyin: String, freq: Double)]) -> String {
+        let lines = records
+            .sorted { $0.freq > $1.freq }
+            .map { "\($0.word)\t\($0.pinyin)\t\($0.freq)" }
+        return lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
+    }
+
+    /// 把用户词库序列化成 TSV 文本（注意：包含排序，词库很大时应改用 snapshotUserDictionaryRecords + 后台 serialize）
+    public func serializedUserDictionary() -> String {
+        Self.serializeUserDictionary(snapshotUserDictionaryRecords())
+    }
+
     /// 把用户词库写回磁盘（调用方保证目录可写）。
     @discardableResult
     public func saveUserDictionary(to url: URL = Lexicon.defaultUserDictionaryURL) -> Bool {
+        Self.writeSerializedUserDictionary(serializedUserDictionary(), to: url)
+    }
+
+    /// 把已序列化的用户词库文本写回磁盘（线程安全，可从后台队列调用）。
+    @discardableResult
+    public static func writeSerializedUserDictionary(_ text: String, to url: URL = Lexicon.defaultUserDictionaryURL) -> Bool {
         let dir = url.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let lines = userWords
-                .sorted { $0.value.freq > $1.value.freq }
-                .map { "\($0.key)\t\($0.value.pinyin)\t\($0.value.freq)" }
-            let text = lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
             try text.write(to: url, atomically: true, encoding: .utf8)
             return true
         } catch {

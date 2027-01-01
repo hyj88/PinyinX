@@ -245,8 +245,24 @@ public final class PinyinDecoder {
                 baseline = full.isEmpty ? nil : full[0].score / Double(max(1, minSyllables))
                 if let b = baseline, b > typoSkipAboveBaseline { proceed = false }
             } else if typingPrefix {
-                baseline = typoPartialBaseline
-                rejectCompletion = true
+                // 正常打到一半（如 woxiangn / haidilap）：
+                // 先看「已打完的完整音节前缀」本身是否已经是强结果（woxiang → 我想，每音节分很高）。
+                // 是的话说明用户只是还没打完，跳过纠错（否则会为了补全尾巴把 n 硬纠成别的音节）；
+                // 前缀本身很弱/不成词时（haidila 每音节分低）才按可能误击处理（haidilap → 海底捞）。
+                var strongHead = false
+                if let head = typingPrefixHead(bytes: bytes, n: n), head.end > 0, !beams[head.end].isEmpty {
+                    let perSyllable = beams[head.end][0].score / Double(max(1, head.syllableCount))
+                    strongHead = perSyllable > typoSkipAboveBaseline
+                }
+                // 末尾连按两下同一个键（jiashangg / cepingg）是高置信重复键误击，继续纠错；
+                // 其它强前缀（woxiangn 只是还没打完）跳过纠错，避免把尾字母硬删/硬补。
+                let duplicateTail = n >= 2 && bytes[n - 1] == bytes[n - 2]
+                if strongHead && !duplicateTail {
+                    proceed = false
+                } else {
+                    baseline = typoPartialBaseline
+                    rejectCompletion = true
+                }
             }
             if proceed {
                 let corrected = typoCorrectedPartials(bytes: bytes, n: n, baselinePerSyllable: baseline,
@@ -260,9 +276,17 @@ public final class PinyinDecoder {
         }
         // 未完成拼音预测：n → 你好/你/年…，nih → 你好；
         // 输入已是完整音节（ni）时只取以该音节为首音节的词（你好/你们/你的…），避免 年(nian) 这类字母前缀巧合混进来
-        let predicted = predictionCandidates(bytes: bytes, n: n, completeSyllable: isSingleSyllable ? rawString : nil)
+        let typingPrefixForFallback = full.isEmpty && prefix.isEmpty && !isSingleSyllable && n > 5
+            && isTypingPrefix(bytes: bytes, n: n)
+        let predicted = predictionCandidates(
+            bytes: bytes,
+            n: n,
+            completeSyllable: isSingleSyllable ? rawString : nil,
+            scoreBase: full.last?.score
+        )
 
-        // 整串无法按完整拼音切分（如 xx / zg / nh / bj / nih）：回退到前缀预测 + 简拼解码
+        // 整串无法按完整拼音切分（如 xx / zg / nh / bj / nih）：
+        // 若仍在正常拼写长拼音途中（如 zhongg），优先按前 5 字母查前缀索引并过滤匹配全串，避免误退化成乱码简拼。
         if full.isEmpty, prefix.isEmpty, !isSingleSyllable {
             var combined: [Candidate] = []
             var seenCombined = Set<String>()
@@ -270,6 +294,13 @@ public final class PinyinDecoder {
                 if seenCombined.insert(c.text).inserted { combined.append(c) }
             }
             for c in predicted { addCombined(c) }
+            if typingPrefixForFallback {
+                for c in longPrefixCandidates(rawString) { addCombined(c) }
+                // 长拼音打到一半（woxiangn）：把已打完的完整音节前缀候选以分段形式给出，尾部未打完的字母留在「余:」提示里
+                for c in typingPrefixHeadCandidates(bytes: bytes, n: n, beams: beams) { addCombined(c) }
+                if !combined.isEmpty { return combined }
+                return []
+            }
             for c in abbreviationCandidates(bytes: bytes, n: n) { addCombined(c) }
             if !combined.isEmpty { return combined }
         }
@@ -285,8 +316,9 @@ public final class PinyinDecoder {
         if isSingleSyllable {
             var added = 0
             var predictionsInserted = false
-            // 单音节输入（ni）：前 3 个全拼候选之后插入以该音节开头的常用词（你好/你们…）
-            let predictionInsertAt = 3
+            // 单音节输入（ni/xian/xiang）：前 5 个全拼候选之后插入以该音节开头的常用词（你好/你们…），
+            // 保证常见精确单字不被联想词挤出前排
+            let predictionInsertAt = 5
             for p in full {
                 guard added < maxCandidates else { break }
                 let c = Candidate(text: p.text, score: p.score, pinyin: p.pinyin, consumed: n, typoCost: p.typoCost)
@@ -333,21 +365,42 @@ public final class PinyinDecoder {
         return result
     }
 
+    /// 超过 5 字母、正在打字中途的输入（woxiangn）：把「已打完的完整音节前缀」的候选以分段形式给出
+    /// （consumed = 已经完整切完的字母数），剩下的尾部字母由候选窗以「余:n」提示，既不误纠也不吞字。
+    private func typingPrefixHeadCandidates(bytes: UnsafePointer<UInt8>, n: Int, beams: [[Partial]]) -> [Candidate] {
+        guard let head = typingPrefixHead(bytes: bytes, n: n), head.end > 0, head.end < n,
+              head.syllableCount <= maxPrefixSyllables else { return [] }
+        let top = trim(beams[head.end], to: 30)
+        var out: [Candidate] = []
+        out.reserveCapacity(9)
+        for p in top where p.hasWord || p.text.count == 1 {
+            out.append(Candidate(text: p.text, score: p.score, pinyin: p.pinyin, consumed: head.end))
+            if out.count >= 9 { break }
+        }
+        return out
+    }
+
     /// 未完成拼音预测：查前缀索引（1–5 字母），返回以该前缀开头的常用词。
-    /// - completeSyllable 非空（输入已是完整音节，如 "ni"）时，只保留拼音首音节恰好等于它的词。
-    private func predictionCandidates(bytes: UnsafePointer<UInt8>, n: Int, completeSyllable: String?) -> [Candidate] {
+    /// - completeSyllable 非空（输入已是完整音节，如 "ni" / "xian"）时，只保留首音节等于它、且长度更长的词
+    ///   （避免与精确单字重复，也不再给精确单字塞假分数）。
+    private func predictionCandidates(bytes: UnsafePointer<UInt8>, n: Int, completeSyllable: String?, scoreBase: Double?) -> [Candidate] {
         guard n >= 1, n <= 5, let entries = lexicon.lookupPrefixBytes(bytes, n), !entries.isEmpty else { return [] }
+        let baseScore = scoreBase.map { $0 - 0.5 } ?? -1.0
         var result: [Candidate] = []
         var seen = Set<String>()
         result.reserveCapacity(entries.count)
         func collect(boundaryOnly: Bool) {
             for e in entries {
-                if boundaryOnly, let syllable = completeSyllable {
-                    let first = e.pinyin.split(separator: "'", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? e.pinyin
-                    guard first == syllable else { continue }
+                if let syllable = completeSyllable {
+                    // 精确单字已由 full 给出真实分数，预测层只补多音节联想词
+                    if e.charCount == 1 && e.pinyin == syllable { continue }
+                    if boundaryOnly {
+                        let first = e.pinyin.split(separator: "'", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? e.pinyin
+                        guard first == syllable else { continue }
+                    }
                 }
                 guard seen.insert(e.word).inserted else { continue }
-                result.append(Candidate(text: e.word, score: -1.0 - Double(result.count) * 0.01, pinyin: e.pinyin, consumed: n))
+                result.append(Candidate(text: e.word, score: baseScore - Double(result.count) * 0.01, pinyin: e.pinyin, consumed: n))
             }
         }
         if completeSyllable != nil {
@@ -355,6 +408,23 @@ public final class PinyinDecoder {
             if result.isEmpty { collect(boundaryOnly: false) }
         } else {
             collect(boundaryOnly: false)
+        }
+        return result
+    }
+
+    /// 超过 5 字母的未完成拼音（如 zhongg）：借前 5 字母前缀桶过滤出真正以 rawString 开头的词，
+    /// 避免误回退到乱码简拼。
+    private func longPrefixCandidates(_ rawString: String) -> [Candidate] {
+        guard rawString.count > 5 else { return [] }
+        let head = String(rawString.prefix(5))
+        guard let entries = lexicon.lookupPrefix(head), !entries.isEmpty else { return [] }
+        var result: [Candidate] = []
+        var seen = Set<String>()
+        for e in entries {
+            let key = e.pinyin.replacingOccurrences(of: "'", with: "")
+            guard key.hasPrefix(rawString) else { continue }
+            guard seen.insert(e.word).inserted else { continue }
+            result.append(Candidate(text: e.word, score: -1.0 - Double(result.count) * 0.01, pinyin: e.pinyin, consumed: rawString.count))
         }
         return result
     }
@@ -527,6 +597,31 @@ public final class PinyinDecoder {
         guard typoCorrectionEnabled else { return }
         _ = ensureSyllablePrefixes()
         _ = ensureTypoTable()
+    }
+
+    /// 输入是「完整音节 + 一个还没打完的音节前缀」时，返回完整音节部分的结束位置与音节数（如 woxiangn → (8, 2)）。
+    /// 不是这种形态（完全切不开且尾巴也不是任何音节前缀）返回 nil。
+    private func typingPrefixHead(bytes: UnsafePointer<UInt8>, n: Int) -> (end: Int, syllableCount: Int)? {
+        let prefixes = ensureSyllablePrefixes()
+        let maxSyl = lexicon.maxSyllableLength
+        guard n > 1, maxSyl > 0 else { return nil }
+        let inf = Int.max / 4
+        var minSyl = [Int](repeating: inf, count: n + 1)
+        minSyl[0] = 0
+        for i in 0..<n where minSyl[i] < inf {
+            let maxLen = min(maxSyl, n - i)
+            if maxLen > 0 {
+                for len in 1...maxLen where lexicon.isSyllableBytes(bytes + i, len) {
+                    minSyl[i + len] = min(minSyl[i + len], minSyl[i] + 1)
+                }
+            }
+            let tailLen = n - i
+            if i > 0, tailLen > 0, tailLen <= maxSyl {
+                let tail = String(decoding: UnsafeBufferPointer(start: bytes + i, count: tailLen), as: UTF8.self)
+                if prefixes.contains(tail) { return (i, minSyl[i]) }
+            }
+        }
+        return nil
     }
 
     /// 输入是否还能解释为「若干个完整音节 + 一个尚未打完的音节前缀」。
@@ -707,7 +802,8 @@ public final class PinyinDecoder {
             guard st.cost > 1e-6, st.cost <= typoMaxCost + eps else { continue }
             guard st.parts.count >= typoMinSyllables, st.canonical != rawString else { continue }
             guard seen.insert(st.canonical).inserted else { continue }
-            // 部分打字门控下，排除「只是把最后一个没打完的音节补全」的路径（那是正常继续打字，不是误击）
+            // 部分打字门控下，排除「只是把最后一个没打完的音节补全」的路径（zhongg → zhongge）：
+            // 那是正常继续打字，不是误击；注意不能误伤「末尾多按一记」（cepingg → ceping 是合法的重复键误击）。
             let prefixCompletion = st.tailSyllable.count > st.tailSpan.count && st.tailSyllable.hasPrefix(st.tailSpan)
             if rejectPrefixCompletion && prefixCompletion { continue }
             let prior = cheapPathPrior(st.parts)

@@ -33,6 +33,8 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var updateCheckInProgress = false
     private var updateDownloadInProgress = false
     private var updateDownloadHandle: UpdateChecker.DownloadHandle?
+    /// 用户词库后台落盘串行队列（避免在 CGEventTap 主线程同步写盘）
+    private let userDictSaveQueue = DispatchQueue(label: "com.pinyinx.helper.userDictSave", qos: .utility)
 
     // MARK: - 生命周期
 
@@ -122,9 +124,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let loadedUser = self.selfTest ? 0 : lexicon.loadUserDictionary(from: userPath)
                 let decoder = PinyinDecoder(lexicon: lexicon)
                 let session = InputSession(decoder: decoder, pageSize: 9)
-                session.onLearnWord = { word, pinyin in
+                session.onLearnWord = { [weak self] word, pinyin in
                     lexicon.addUserWord(word, pinyin: pinyin)
-                    lexicon.saveUserDictionary(to: userPath)
+                    // 主线程只做 O(n) 快照；排序 + 写盘全部丢到后台串行队列，避免边打字边学词时卡按键
+                    let records = lexicon.snapshotUserDictionaryRecords()
+                    self?.persistUserDictionaryAsync(records, context: "learn word")
                 }
                 self.lexicon = lexicon
                 self.composer = InputComposer(session: session)
@@ -257,11 +261,17 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let nTexts = dec.decode("n").map { $0.text }
             let nihTexts = dec.decode("nih").map { $0.text }
             let niTexts = dec.decode("ni").map { $0.text }
+            let xianList = dec.decode("xian")
+            let zhonggTexts = dec.decode("zhongg").map { $0.text }
+            let woxiangnFirst = dec.decode("woxiangn").first
             let predictOK = nTexts.contains("你好") && nTexts.count >= 10
                 && nihTexts.first == "你好"
                 && niTexts.first == "你" && niTexts.prefix(9).contains("你好")
                 && !niTexts.prefix(9).contains("年")
-            hlog("self-test prefix prediction n/nih/ni -> n含你好=\(nTexts.contains("你好")) nih首=\(nihTexts.first ?? "-") ni首=\(niTexts.first ?? "-") \(predictOK ? "OK" : "FAIL")")
+                && xianList.prefix(5).allSatisfy { $0.pinyin == "xian" || $0.pinyin == "xi'an" }
+                && !zhonggTexts.contains("综合区你哥哥")
+                && woxiangnFirst?.typoCost == nil
+            hlog("self-test prefix prediction n/nih/ni/xian/zhongg/woxiangn -> n含你好=\(nTexts.contains("你好")) nih首=\(nihTexts.first ?? "-") ni首=\(niTexts.first ?? "-") zhongg首=\(zhonggTexts.first ?? "-") woxiangn首=\(woxiangnFirst?.text ?? "-") \(predictOK ? "OK" : "FAIL")")
             if !predictOK { ok = false }
 
             let vTexts = dec.decode("v").map { $0.text }
@@ -307,22 +317,36 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             测词丙
             测词丁,ce'ci'ding,5
             ce'shi,1=测词戊
+            谢谢,xie xie
+            旅行 lǚ xíng
             """
             try? sogouContent.write(to: sogouTxt, atomically: true, encoding: .utf8)
             var sogouTextOK = false
             if let s = try? lexicon.importSogouDictionary(from: sogouTxt, mode: .merge) {
-                sogouTextOK = s.fileEntries == 5 && s.added == 5 && s.skipped == 0 && s.derivedPinyin == 1
+                sogouTextOK = s.fileEntries == 7 && s.added == 7 && s.skipped == 0 && s.derivedPinyin == 1
                     && lexicon.lookup("ceciding")?.first?.word == "测词丁"
                     && lexicon.lookup("ceciyi")?.first?.word == "测词乙"
                     && lexicon.lookup("cecibing")?.first?.word == "测词丙"
                     && lexicon.lookup("ceshi")?.first?.word == "测词戊"
+                    && lexicon.lookup("xiexie")?.first?.word == "谢谢"
+                    && lexicon.lookup("lvxing")?.first?.word == "旅行"
                     && lexicon.lookupAbbreviation("ccj")?.contains(where: { $0.word == "测词甲" }) == true
+                    && lexicon.lookupAbbreviation("xx")?.contains(where: { $0.word == "谢谢" }) == true
                     && lexicon.exportUserDictionaryText().contains("测词丙\tce'ci'bing\t")
             }
-            hlog("self-test import sogou text -> \(sogouTextOK ? "OK" : "FAIL")")
-            if !sogouTextOK { ok = false }
+            // 偶数长度非 UTF-16 BOM 二进制垃圾应报 unreadable
+            let garbageFile = sogouTmp.appendingPathComponent("garbage.bin")
+            try? Data([0x80, 0x81, 0x82, 0x83, 0x00, 0xFF, 0xFE, 0xAA]).write(to: garbageFile)
+            var garbageRejected = false
+            do {
+                _ = try SogouDictionary.parse(data: Data(contentsOf: garbageFile))
+            } catch UserDictionaryImportError.unreadable {
+                garbageRejected = true
+            } catch {}
+            hlog("self-test import sogou text+tone+dup+garbage -> text=\(sogouTextOK) garbage=\(garbageRejected) \(sogouTextOK && garbageRejected ? "OK" : "FAIL")")
+            if !(sogouTextOK && garbageRejected) { ok = false }
 
-            // 搜狗 SGPU 备份二进制解析（构造一条「测完 ce'ci」词条）
+            // 搜狗 SGPU 备份二进制解析（含一条未知音节码 → pinyin 置 nil，走兜底注音）
             do {
                 func le16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
                 func le32(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)] }
@@ -347,8 +371,22 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 data += le32(0)
                 data += rec
                 let parsed = try SogouDictionary.parse(data: Data(data))
+                // 再测一条带越界音节码 9999 的记录
+                var badRec: [UInt8] = [0, 0] + [UInt8](repeating: 0, count: 7) + le16(4)
+                badRec += le16(ce) + le16(9999) + [0, 0] + le16(wordUnits.count * 2)
+                for u in wordUnits { badRec += le16(Int(u)) }
+                var badData = [UInt8](repeating: 0, count: 0x50)
+                badData[0] = 0x53; badData[1] = 0x47; badData[2] = 0x50; badData[3] = 0x55
+                badData.replaceSubrange(0x38..<0x3C, with: le32(idxBegin))
+                badData.replaceSubrange(0x3C..<0x40, with: le32(4))
+                badData.replaceSubrange(0x40..<0x44, with: le32(1))
+                badData.replaceSubrange(0x44..<0x48, with: le32(dictBegin))
+                badData.replaceSubrange(0x4C..<0x50, with: le32(badRec.count))
+                badData += le32(0) + badRec
+                let parsedBad = try SogouDictionary.parse(data: Data(badData))
                 let sgpuOK = parsed.count == 1 && parsed.first?.word == "测完" && parsed.first?.pinyin == "ce'ci"
-                hlog("self-test sogou SGPU parse -> count=\(parsed.count) word=\(parsed.first?.word ?? "-") py=\(parsed.first?.pinyin ?? "-") \(sgpuOK ? "OK" : "FAIL")")
+                    && parsedBad.count == 1 && parsedBad.first?.pinyin == nil
+                hlog("self-test sogou SGPU parse -> count=\(parsed.count) word=\(parsed.first?.word ?? "-") py=\(parsed.first?.pinyin ?? "-") badPy=\(parsedBad.first?.pinyin ?? "nil") \(sgpuOK ? "OK" : "FAIL")")
                 if !sgpuOK { ok = false }
             } catch {
                 hlog("self-test sogou SGPU parse -> error \(error) FAIL")
@@ -567,11 +605,20 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let noAssetJSON = #"{"tag_name":"v1.0.0","body":"","html_url":"https://github.com/hyj88/PinyinX/releases/tag/v1.0.0","assets":[{"name":"lexicon.bin","browser_download_url":"https://example.com/lexicon.bin","size":1}]}"#
         let noAsset = try? UpdateChecker.parseLatestRelease(Data(noAssetJSON.utf8))
         let noAssetOK = noAsset?.version == "1.0.0" && noAsset?.pkgURL == nil
-        // 截断与文件名清洗
+        // 截断、文件名清洗与 HTTP 206 Range 响应判定
         let longNotes = UpdateChecker.plainNotes(from: String(repeating: "很长", count: 600), maxLength: 900)
+        let r206Zero = UpdateChecker.resolveRangeResponse(statusCode: 206, contentRangeHeader: "bytes 0-1000/26000000", expectedContentLength: 1001, requestedOffset: 0)
+        let r206Missing = UpdateChecker.resolveRangeResponse(statusCode: 206, contentRangeHeader: nil, expectedContentLength: 1001, requestedOffset: 500)
+        let r206Resume = UpdateChecker.resolveRangeResponse(statusCode: 206, contentRangeHeader: "bytes 500-999/26000000", expectedContentLength: 500, requestedOffset: 500)
         let miscOK = longNotes.count <= 901 && longNotes.hasSuffix("…")
             && UpdateChecker.safeFileName("../../evil.pkg", fallback: "x.pkg") == "evil.pkg"
+            && UpdateChecker.safeFileName("..", fallback: "x.pkg") == "x.pkg"
+            && UpdateChecker.safeFileName(".", fallback: "x.pkg") == "x.pkg"
+            && UpdateChecker.safeFileName("a\\b\\c.pkg", fallback: "x.pkg") == "c.pkg"
             && UpdateChecker.safeFileName(nil, fallback: "x.pkg") == "x.pkg"
+            && r206Zero == .restart(expectedTotal: 26000000)
+            && r206Missing == .reject
+            && r206Resume == .resume(baseOffset: 500, expectedTotal: 26000000)
 
         // 备用源 releases.atom 解析（真实 GitHub 返回结构）+ HTML 说明清洗
         let sampleAtom = """
@@ -703,26 +750,27 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sogouItem.isEnabled = engineReady && lexicon != nil
         menu.addItem(sogouItem)
 
-        // 用户词库：列出学到的词，点一下就删掉（误选的垃圾词不用再去改 tsv）
-        let words = lexicon?.userWordList ?? []
-        let dictItem = NSMenuItem(title: "用户词库（\(words.count)）", action: nil, keyEquivalent: "")
+        // 用户词库：列出权重最高的前 200 个词，点一下就删掉（误选的垃圾词不用再去改 tsv）
+        let totalUserWords = lexicon?.userWordCount ?? 0
+        let topWords = lexicon?.topUserWords(limit: 200) ?? []
+        let dictItem = NSMenuItem(title: "用户词库（\(totalUserWords)）", action: nil, keyEquivalent: "")
         dictItem.isEnabled = engineReady && lexicon != nil
         let submenu = NSMenu()
         submenu.autoenablesItems = false
-        if words.isEmpty {
+        if topWords.isEmpty {
             let empty = NSMenuItem(title: "还没有学到新词", action: nil, keyEquivalent: "")
             empty.isEnabled = false
             submenu.addItem(empty)
         } else {
-            // 导入搜狗词库后可能有上万条：菜单只列前 200 条，避免展开卡顿
-            for item in words.prefix(200) {
+            // 导入搜狗词库后可能有上万条：只取前 200 条避免全量排序与菜单卡顿
+            for item in topWords {
                 let it = NSMenuItem(title: "删除  \(item.word)   \(item.pinyin)", action: #selector(deleteUserWord(_:)), keyEquivalent: "")
                 it.target = self
                 it.representedObject = item.word
                 submenu.addItem(it)
             }
-            if words.count > 200 {
-                let more = NSMenuItem(title: "…另有 \(words.count - 200) 个词（可导出后编辑）", action: nil, keyEquivalent: "")
+            if totalUserWords > 200 {
+                let more = NSMenuItem(title: "…另有 \(totalUserWords - 200) 个词（可导出后编辑）", action: nil, keyEquivalent: "")
                 more.isEnabled = false
                 submenu.addItem(more)
             }
@@ -779,12 +827,32 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.terminate(nil)
     }
 
-    /// 从用户词库里删掉一个词（立即生效并落盘）。
+    /// 把用户词快照排序并写盘（后台串行队列；同一时刻最多一个写入任务，顺序与提交一致）。
+    /// 写盘失败时在后台记录日志，并在主线程提示（避免静默丢词）。
+    private func persistUserDictionaryAsync(
+        _ records: [(word: String, pinyin: String, freq: Double)],
+        context: String
+    ) {
+        userDictSaveQueue.async { [weak self] in
+            let text = Lexicon.serializeUserDictionary(records)
+            let saved = Lexicon.writeSerializedUserDictionary(text, to: Lexicon.defaultUserDictionaryURL)
+            if !saved {
+                hlog("save user dictionary failed (\(context))")
+                DispatchQueue.main.async {
+                    self?.showInfo("用户词库保存失败", "改动已立即生效，但写入用户词库文件失败，重启后可能丢失。")
+                }
+            }
+        }
+    }
+
+    /// 从用户词库里删掉一个词（立即生效，落盘在后台队列完成）。
     @objc private func deleteUserWord(_ sender: NSMenuItem) {
         guard let word = sender.representedObject as? String, let lexicon else { return }
         let removed = lexicon.removeUserWord(word)
-        let saved = removed ? lexicon.saveUserDictionary(to: Lexicon.defaultUserDictionaryURL) : false
-        hlog("delete user word \"\(word)\": removed=\(removed) saved=\(saved) left=\(lexicon.userWordCount)")
+        hlog("delete user word \"\(word)\": removed=\(removed) left=\(lexicon.userWordCount)")
+        if removed {
+            persistUserDictionaryAsync(lexicon.snapshotUserDictionaryRecords(), context: "delete user word")
+        }
         updateStatusItem()
     }
 
@@ -909,11 +977,23 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hlog("update download start: \(pkgURL.absoluteString) -> \(destination.path)")
 
         let progress = makeUpdateProgressWindow(title: "正在下载 PinyinX \(release.version)")
+        progress.onUserClose = { [weak self] in
+            self?.cancelUpdateDownload()
+        }
         progress.window.center()
         progress.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
+        var lastProgressAt: CFAbsoluteTime = 0
+        let progressLock = NSLock()
         let onProgress: (Int64, Int64) -> Void = { [weak progress] written, expected in
+            let now = CFAbsoluteTimeGetCurrent()
+            let done = expected > 0 && written >= expected
+            progressLock.lock()
+            let shouldEmit = done || (now - lastProgressAt >= 0.05)
+            if shouldEmit { lastProgressAt = now }
+            progressLock.unlock()
+            guard shouldEmit else { return }
             DispatchQueue.main.async {
                 guard let progress else { return }
                 if expected > 0 {
@@ -935,16 +1015,22 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.refreshUpdateMenuItem()
             }
             do {
-                let fileURL = try await UpdateChecker.download(pkgURL, to: destination, handle: handle, onProgress: onProgress)
-                progress.window.orderOut(nil)
+                let fileURL = try await UpdateChecker.download(
+                    pkgURL,
+                    to: destination,
+                    expectedSize: release.pkgSize,
+                    handle: handle,
+                    onProgress: onProgress
+                )
+                progress.dismissProgrammatically()
                 hlog("update download done: \(fileURL.path)")
                 NSWorkspace.shared.open(fileURL)
                 self.showInfo("安装包已下载", "PinyinX \(release.version) 安装包已保存到：\n\(fileURL.path)\n\n已在「安装器」里打开，按提示点「继续」安装即可。\n安装完成后点菜单栏「重启助手」，或重新打开 PinyinX。")
             } catch UpdateChecker.UpdateError.cancelled {
-                progress.window.orderOut(nil)
+                progress.dismissProgrammatically()
                 hlog("update download cancelled by user")
             } catch {
-                progress.window.orderOut(nil)
+                progress.dismissProgrammatically()
                 hlog("update download failed: \(error.localizedDescription)")
                 let alert = NSAlert()
                 alert.messageText = "下载安装包失败"
@@ -959,17 +1045,33 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private final class UpdateProgressBox {
+    private final class UpdateProgressBox: NSObject, NSWindowDelegate {
         let window: NSWindow
         let label: NSTextField
         let bar: NSProgressIndicator
         let cancelButton: NSButton
+        var onUserClose: (() -> Void)?
+        private var dismissingProgrammatically = false
 
         init(window: NSWindow, label: NSTextField, bar: NSProgressIndicator, cancelButton: NSButton) {
             self.window = window
             self.label = label
             self.bar = bar
             self.cancelButton = cancelButton
+            super.init()
+            self.window.delegate = self
+        }
+
+        func dismissProgrammatically() {
+            dismissingProgrammatically = true
+            onUserClose = nil
+            window.orderOut(nil)
+        }
+
+        func windowWillClose(_ notification: Notification) {
+            guard !dismissingProgrammatically else { return }
+            onUserClose?()
+            onUserClose = nil
         }
     }
 
@@ -1089,10 +1191,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         do {
             let summary = try lexicon.importSogouDictionary(from: url, mode: mode)
-            let saved = lexicon.saveUserDictionary(to: Lexicon.defaultUserDictionaryURL)
+            let records = lexicon.snapshotUserDictionaryRecords()
             updateStatusItem()
-            hlog("import sogou dictionary: entries=\(summary.fileEntries) added=\(summary.added) updated=\(summary.updated) derived=\(summary.derivedPinyin) skipped=\(summary.skipped) replaced=\(summary.replacedCount) saved=\(saved)")
-            presentImportSummary(summary, lexicon: lexicon, saved: saved, title: "导入完成")
+            hlog("import sogou dictionary: entries=\(summary.fileEntries) added=\(summary.added) updated=\(summary.updated) derived=\(summary.derivedPinyin) skipped=\(summary.skipped) replaced=\(summary.replacedCount)")
+            presentImportSummary(summary, lexicon: lexicon, saved: true, title: "导入完成")
+            persistUserDictionaryAsync(records, context: "import sogou dictionary")
         } catch {
             hlog("import sogou dictionary failed: \(error.localizedDescription)")
             showInfo("导入失败", error.localizedDescription)
@@ -1115,10 +1218,11 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         do {
             let summary = try lexicon.importUserDictionary(from: url, mode: mode)
-            let saved = lexicon.saveUserDictionary(to: Lexicon.defaultUserDictionaryURL)
+            let records = lexicon.snapshotUserDictionaryRecords()
             updateStatusItem()
-            hlog("import user data: entries=\(summary.fileEntries) added=\(summary.added) updated=\(summary.updated) skipped=\(summary.skipped) replaced=\(summary.replacedCount) saved=\(saved)")
-            presentImportSummary(summary, lexicon: lexicon, saved: saved, title: "导入完成")
+            hlog("import user data: entries=\(summary.fileEntries) added=\(summary.added) updated=\(summary.updated) skipped=\(summary.skipped) replaced=\(summary.replacedCount)")
+            presentImportSummary(summary, lexicon: lexicon, saved: true, title: "导入完成")
+            persistUserDictionaryAsync(records, context: "import user data")
         } catch {
             hlog("import user data failed: \(error.localizedDescription)")
             showInfo("导入失败", error.localizedDescription)
@@ -1282,7 +1386,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if let chars = event.characters, chars.count == 1, let ch = chars.first,
-           ch.isASCII, !ch.isNewline, ch != "\u{7F}" {
+           ch.isASCII, !ch.isNewline, ch != "\t", ch != "\u{7F}" {
             lastEmittedChar = ch
         } else {
             // 退格、方向键、回车、Tab、Esc 等：光标位置可能变化，记录作废

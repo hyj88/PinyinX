@@ -81,16 +81,15 @@ public enum SogouDictionary {
         for chunk in rawChunks {
             let tokens = chunk.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\u{3000}" }).map(String.init)
             for token in tokens {
-                if isWordToken(token) {
+                if let py = normalizePinyin(token) {
+                    // 保留相邻重复音节（如 谢谢 xie xie / 爸爸 ba ba）
+                    pinyinParts.append(py)
+                } else if isWordToken(token) {
                     if word != nil {
                         // 一行里出现两个以上的词：多为表头/说明文字，放弃整行
                         return nil
                     }
                     word = token
-                } else if let py = normalizePinyin(token) {
-                    if pinyinParts.isEmpty || pinyinParts.last != py {
-                        pinyinParts.append(py)
-                    }
                 } else if let f = Double(token), f.isFinite, f >= 0 {
                     if freq == nil { freq = f }
                 } else {
@@ -122,7 +121,8 @@ public enum SogouDictionary {
         } else {
             return nil
         }
-        guard let word, isWordToken(word) else { return nil }
+        guard let word, !word.isEmpty, word.count <= 32,
+              word.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }) else { return nil }
         let pinyin = code.flatMap { normalizePinyin($0) }
         return Entry(word: word, pinyin: pinyin, freq: nil)
     }
@@ -197,12 +197,20 @@ public enum SogouDictionary {
     ]
 
     private static func decodeText(_ data: Data) -> String? {
+        // 只在显式 UTF-16 BOM 存在时才按 UTF-16 解码，避免任意偶数长度二进制被误解码成乱码
+        if data.count >= 2 {
+            let b0 = data[data.startIndex]
+            let b1 = data[data.startIndex + 1]
+            if (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF) {
+                return String(data: data, encoding: .utf16)
+            }
+        }
         if let s = String(data: data, encoding: .utf8) {
             // 含 NUL 的“文本”大概率是其它二进制格式
             if s.utf8.contains(0) { return nil }
             return s
         }
-        if let s = String(data: data, encoding: .utf16) { return s }
+        guard !data.contains(0) else { return nil }
         let cfEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
         if let s = String(data: data, encoding: String.Encoding(rawValue: cfEnc)) { return s }
         return nil
@@ -283,16 +291,21 @@ public enum SogouDictionary {
                 guard n >= 0, n <= 64, pos + 13 + 2 * n <= dictEnd else { continue }
                 var syllables: [String] = []
                 syllables.reserveCapacity(n)
+                var validPinyin = true
                 for j in 0..<n {
                     let code = u16(pos + 11 + 2 * j)
                     if code < sgpuPinyinTable.count {
                         syllables.append(sgpuPinyinTable[code])
+                    } else {
+                        // 遇到未知音节码时整体作废，交由上层按单字默认读音兜底，避免产出残缺拼音
+                        validPinyin = false
+                        break
                     }
                 }
                 let wordPos = pos + 13 + 2 * n
                 guard wordPos + 2 <= dictEnd else { continue }
                 let wordSize = u16(wordPos)
-                guard wordSize >= 2, wordPos + 2 + wordSize <= dictEnd else { continue }
+                guard wordSize >= 2, wordSize % 2 == 0, wordPos + 2 + wordSize <= dictEnd else { continue }
                 let start = wordPos + 2
                 let unitCount = wordSize / 2
                 var units: [UInt16] = []
@@ -303,7 +316,7 @@ public enum SogouDictionary {
                 let word = String(decoding: units, as: UTF16.self)
                 let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
-                let pinyin = syllables.isEmpty ? nil : syllables.joined(separator: "'")
+                let pinyin = (validPinyin && !syllables.isEmpty) ? syllables.joined(separator: "'") : nil
                 entries.append(Entry(word: trimmed, pinyin: pinyin, freq: nil))
             }
             return entries
