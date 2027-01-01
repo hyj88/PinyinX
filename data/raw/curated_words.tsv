@@ -1,4 +1,4 @@
-﻿短剧	3000	duan'ju
+短剧	3000	duan'ju
 微短剧	5000	wei'duan'ju
 霸总	5000	ba'zong
 赘婿	5000	zhui'xu
@@ -264,3 +264,5 @@
 哔哩哔哩	800	bi'li'bi'li
 知乎	500	zhi'hu
 豆瓣	400	dou'ban
+# 重点地名（输入法名频频次常被语料低估：xian 里「西安」原本排第 9 之后）
+西安	360000	xi'an

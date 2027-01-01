@@ -143,6 +143,8 @@ public final class Lexicon {
     public private(set) var syllableCount: Int = 0
     /// 与词典一起打包的词级 bigram 模型（TSV 模式为 nil）
     public private(set) var bigram: BigramModel?
+    /// 与词典一起打包的字符级 bigram 模型（v4 起；TSV 模式为 nil）
+    public private(set) var charBigram: CharBigramModel?
 
     /// 每个拼音桶最多保留的条目数（按词频取前 N）
     private static let bucketLimit = 48
@@ -216,6 +218,8 @@ public final class Lexicon {
         var prefixCount = 0, prefixHashSize = 0, prefixItemsCount = 0
         var prefixRecordsOff = 0, prefixKeysOff = 0, prefixItemsOff = 0, prefixHashOff = 0
         var symbolsOff = 0, symbolsLen = 0, charPyOff = 0, charPyLen = 0
+        // v4 扩展字段（offset >= 304）：字符级 bigram blob
+        var charBlobOff = 0, charBlobLen = 0, charBlobK = 0, charBlobV = 0
         data.withUnsafeBytes { raw in
             let base = raw.baseAddress!
             func u32(_ off: Int) -> Int { Int(UInt32(littleEndian: base.loadUnaligned(fromByteOffset: off, as: UInt32.self))) }
@@ -263,6 +267,12 @@ public final class Lexicon {
                 symbolsLen = u32(272)
                 charPyLen = u32(276)
             }
+            if version >= 4, data.count >= 400 {
+                charBlobOff = u64(304)
+                charBlobLen = u64(312)
+                charBlobK = u32(320)
+                charBlobV = u32(324)
+            }
         }
         func checkRange(_ off: Int, _ bytes: Int) throws {
             guard off >= 0, bytes >= 0, off <= data.count, bytes <= data.count - off else {
@@ -284,6 +294,7 @@ public final class Lexicon {
         }
         try checkRange(symbolsOff, symbolsLen)
         try checkRange(charPyOff, charPyLen)
+        try checkRange(charBlobOff, charBlobLen)
         self.entryCount = entryCount
         binary = BinaryTable(
             data: data,
@@ -344,6 +355,10 @@ public final class Lexicon {
                 rowTotals.withUnsafeMutableBytes { _ = memcpy($0.baseAddress!, base + rowTotalsOff, bigramVocabCount * 4) }
             }
             bigram = BigramModel(rowOffsets: rowOffsets, nextIds: nextIds, counts: pairCounts, rowTotals: rowTotals)
+        }
+        if charBlobLen > 0, charBlobK > 0, charBlobV > 0 {
+            let blob = data.subdata(in: charBlobOff..<(charBlobOff + charBlobLen))
+            charBigram = CharBigramModel(data: blob)
         }
     }
 

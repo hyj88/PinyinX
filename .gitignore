@@ -17,6 +17,7 @@ __pycache__/
 data/lexicon.tsv
 data/lexicon.bin
 data/bigram_counts.bin
+data/char_bigram.bin
 data/*.tsv.bak
 
 # 外部原始语料（体积大、各有许可，自行下载）

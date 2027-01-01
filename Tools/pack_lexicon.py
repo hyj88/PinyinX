@@ -25,6 +25,7 @@
   CharPinyin UTF-8 文本，每行「单字<TAB>默认拼音」（导入无拼音词库时的兜底注音）
 """
 import math
+import os
 import struct
 import sys
 import time
@@ -35,9 +36,10 @@ TSV_PATH = ROOT + "/data/lexicon.tsv"
 BIGRAM_COUNTS = ROOT + "/data/bigram_counts.bin"
 CURATED_BIGRAMS = ROOT + "/data/raw/curated_bigrams.tsv"
 CURATED_SYMBOLS = ROOT + "/data/raw/curated_symbols.tsv"
+CHAR_BIGRAM_BIN = ROOT + "/data/char_bigram.bin"   # Tools/char_bigram.swift 生成（字符级 bigram，v4 内嵌）
 OUT_PATH = ROOT + "/data/lexicon.bin"
 
-MIN_PAIR_COUNT = 3        # 丢弃语料中出现次数 < 3 的搭配（只出现 1–2 次的搭配噪声大）
+MIN_PAIR_COUNT = int(os.environ.get("PYX_MIN_PAIR", "3"))  # 丢弃语料中出现次数 < N 的搭配（默认 3）
 BUCKET_LIMIT = 48
 ABBR_LIMIT = 64
 ABBR_MAX_KEY = 8
@@ -51,7 +53,7 @@ ABBR_BOOST = {
 }
 
 HDR_FMT = "<8s" + "I" * 14 + "dd" + "I" * 4 + "Q" * 14
-HDR_SIZE = 304
+HDR_SIZE = 400
 
 
 def fnv1a64(data: bytes) -> int:
@@ -424,11 +426,23 @@ def main():
     off_prefix_hash = add(prefix_hash_bytes)
     off_symbols = add(symbols_bytes)
     off_char_py = add(char_py_bytes)
+    # ---- v4 扩展段：字符级 bigram blob ----
+    char_blob = b""
+    char_k = 0
+    char_v = 0
+    if os.path.exists(CHAR_BIGRAM_BIN):
+        with open(CHAR_BIGRAM_BIN, "rb") as f:
+            char_blob = f.read()
+        if char_blob[:8] != b"PYXCBG02":
+            raise SystemExit("data/char_bigram.bin magic 不对，先跑 Tools/char_bigram.swift")
+        char_v, char_k = struct.unpack_from("<II", char_blob, 8)
+        print(f"字符 bigram: V={char_v}, K={char_k}, {len(char_blob) / 1048576:.2f} MB")
+    off_char_blob = add(char_blob) if char_blob else 0
 
     header = struct.pack(
         HDR_FMT,
         b"PYLXLB02",
-        3,                 # version（3 = 含前缀预测 / 符号表 / 单字拼音；布局向后兼容 v2）
+        4,                 # version（4 = v3 + 内嵌字符级 bigram blob；布局向后兼容）
         1,                 # flags: hasBigram
         len(entries),
         len(blob_bytes),
@@ -475,6 +489,10 @@ def main():
         len(symbols_bytes), len(char_py_bytes),
     )
     header += bytes(ext)
+    # v4 扩展头：304..400 共 96 字节，前 24 字节放字符 bigram blob 的偏移/长度/K/V
+    ext2 = bytearray(96)
+    struct.pack_into("<QQII", ext2, 0, off_char_blob, len(char_blob), char_k, char_v)
+    header += bytes(ext2)
     assert len(header) == HDR_SIZE, len(header)
     out = header + b"".join(sec)
     with open(OUT_PATH, "wb") as f:

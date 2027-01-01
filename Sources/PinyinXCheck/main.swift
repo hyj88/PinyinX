@@ -90,6 +90,18 @@ if let p = ProcessInfo.processInfo.environment["PINYINX_BIGRAM_LAMBDA"], let v =
 if let p = ProcessInfo.processInfo.environment["PINYINX_BIGRAM_KAPPA"], let v = Double(p) {
     decoder.bigramKappa = v
 }
+if let p = ProcessInfo.processInfo.environment["PINYINX_BIGRAM_MISS"], let v = Double(p) {
+    decoder.bigramMissPenalty = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_CHAR_W"], let v = Double(p) {
+    decoder.charBigramWeight = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_CHAR_MINSYL"], let v = Int(p) {
+    decoder.charBigramMinSyllables = v
+}
+if let p = ProcessInfo.processInfo.environment["PINYINX_PERCHAR"], let v = Double(p) {
+    decoder.perCharBonus = v
+}
 
 if let sogouPath {
     let url = URL(fileURLWithPath: sogouPath)

@@ -47,6 +47,12 @@ public final class PinyinDecoder {
     }
     /// bigram 证据强度平滑系数 κ：搭配出现次数 c 越小，λ_eff 越低（越依赖一元模型）
     public var bigramKappa: Double = 2.0
+    /// 前词在 bigram 词表内、但该搭配从未见过时的对数折扣（0 = 不惩罚，退回一元模型）
+    public var bigramMissPenalty: Double = 0.0
+    /// 字符级 bigram 重排权重（0 = 关闭）；仅对音节数 >= charBigramMinSyllables 的整句输入生效
+    public var charBigramWeight: Double = 0.2
+    /// 启用字符级 bigram 重排的最小音节数（短词不重排，避免常用字组合偏好压过词频）
+    public var charBigramMinSyllables: Int = 4
     /// 预计算的 1 / 总词频，用于线性域一元概率 P_uni = freq × invTotal
     private let invTotal: Double
     /// 返回的完整候选最大数（引擎保留，UI 再分页）。
@@ -80,7 +86,10 @@ public final class PinyinDecoder {
     @inline(__always)
     private func interpolatedLogP(prev: Int32, next: Int32, uniLogP: Double, pUni: Double) -> Double {
         guard useBigram, prev >= 0, let bigram else { return uniLogP }
-        guard let hit = bigram.lookup(prev: prev, next: next) else { return uniLogP }
+        guard let hit = bigram.lookup(prev: prev, next: next) else {
+            // 前词在 bigram 词表内但该搭配从未出现：给一个可调的小折扣，让「语料里见过的搭配」比「没见过的」更有优势
+            return next >= 0 ? uniLogP - bigramMissPenalty : uniLogP
+        }
         let c = Double(hit.count)
         let t = Double(hit.total)
         let le = bigramLambda * c / (c + bigramKappa)
@@ -182,7 +191,15 @@ public final class PinyinDecoder {
         }
         let prefix = prefixCandidates(bytes: bytes, n: n, beams: beams)
         let isSingleSyllable = lexicon.isSyllable(rawString)
-        let full = trim(beams[n], to: 128)
+        let trimmedFull = trim(beams[n], to: 128)
+        // 字符级 bigram 重排：只对整句（音节数够多）生效，修正「正在河水/正在喝水」「比拟的小/比你的小」这类局部搭配
+        var full = trimmedFull
+        if let cb = lexicon.charBigram, charBigramWeight > 0,
+           n >= 8, syllableCount(bytes: bytes, n: n) >= charBigramMinSyllables {
+            full = trimmedFull.map { p in (p, p.score + charBigramWeight * cb.score(p.text)) }
+                .sorted { $0.1 > $1.1 }
+                .map { $0.0 }
+        }
         // 未完成拼音预测：n → 你好/你/年…，nih → 你好；
         // 输入已是完整音节（ni）时只取以该音节为首音节的词（你好/你们/你的…），避免 年(nian) 这类字母前缀巧合混进来
         let predicted = predictionCandidates(bytes: bytes, n: n, completeSyllable: isSingleSyllable ? rawString : nil)
@@ -395,6 +412,25 @@ public final class PinyinDecoder {
             if unique.count >= maxPrefixCandidates { break }
         }
         return unique
+    }
+
+    /// 把拼音串切成合法音节的最少音节数（只用于判断是否走字符 bigram 重排）
+    private func syllableCount(bytes: UnsafePointer<UInt8>, n: Int) -> Int {
+        let inf = Int.max / 4
+        var dp = [Int](repeating: inf, count: n + 1)
+        dp[0] = 0
+        let maxSylLen = max(1, lexicon.maxSyllableLength)
+        if n > 0 {
+            for i in 0..<n where dp[i] < inf {
+                let maxLen = min(maxSylLen, n - i)
+                guard maxLen > 0 else { continue }
+                for len in 1...maxLen where lexicon.isSyllableBytes(bytes + i, len) {
+                    let j = i + len
+                    if dp[i] + 1 < dp[j] { dp[j] = dp[i] + 1 }
+                }
+            }
+        }
+        return dp[n] >= inf ? 0 : dp[n]
     }
 
     private func trim(_ list: [Partial], to limit: Int) -> [Partial] {

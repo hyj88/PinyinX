@@ -1,12 +1,13 @@
 # PinyinX
 
-一个用纯 Swift 从零写的 macOS 拼音输入法：**全拼 + 简拼 + 前缀预测 + 词级 bigram 整句解码**，词库可重建、默认离线运行、零遥测（只有手动点「检查更新…」时才访问 GitHub）。当前发布形态是菜单栏辅助 App「PinyinX」（内部名 `PinyinXHelper`），安装包在 [Releases](../../releases)。
+一个用纯 Swift 从零写的 macOS 拼音输入法：**全拼 + 简拼 + 前缀预测 + 词级 bigram 整句解码 + 字符级 bigram 重排**，词库可重建、默认离线运行、零遥测（只有手动点「检查更新…」时才访问 GitHub）。当前发布形态是菜单栏辅助 App「PinyinX」（内部名 `PinyinXHelper`），安装包在 [Releases](../../releases)。
 
-- 词库 50.7 万条（多源词频融合 + 人工领域词 + 字音证据加权），内置 19.4 万词对 bigram 语言模型
-- 词典 mmap 加载 **~2–3 ms**，整句解码平均 **3.8 ms/键**（p95 9.4 ms），峰值内存 ~46 MB
-- 1000 条自建评测集（11 类）：**top1 命中 94.0%，top5 98.3%**（原 225 条基线仍为 99.1% / 100%）
+- 词库 50.65 万条（多源词频融合 + 口语新词挖掘 + 功能组合词补缺 + 人工领域词 + 字音证据加权），内置 **14.0 万词汇 / 246.7 万词对的词级 bigram** 与 **9,246 字的字符级 bigram**
+- 词典 mmap 加载 **~2–4 ms**，整句解码平均 **3.8 ms/键**（p95 8.9 ms），峰值内存 ~86 MB（含 mmap 词典）
+- 1000 条自建评测集（11 类）：**通过 966/1000，top1 命中 94.4%（943/999），top5 命中 99.0%（989/999）**（原 225 条基线仍为 99.1% / 100%）
 - 0.6.0 新增：输入字母即联想预测、`v` 符号模式（の ★ ℃ ✓ …）、搜狗用户词库导入、`\` 输出顿号「、」
 - 0.6.1 新增：菜单栏「检查更新…」——从 GitHub Releases 检查最新版，可一键下载安装包并打开安装器（API 被限流时自动退回 releases.atom）
+- 排序优化（待发版）：口语新词挖掘 + 功能组合词补缺 + 字符级 bigram 整句重排，1000 条评测通过 961 → 966、top1 94.0% → 94.4%、top5 98.3% → 99.0%
 
 ---
 
@@ -41,8 +42,8 @@
 
 PinyinX 就是为这五点做的：
 
-- 词库不是拍脑袋来的，而是 **wordfreq + SUBTLEX-CH（3355 万字影视字幕）+ jieba 词典三源融合**，再按词频累计「字-读音」证据修正多音字；短剧/电商/A 股/办公领域词用 `data/raw/curated_words.tsv` 人工补权重（266 条）。
-- 加了一层 **词级 bigram 语言模型**（OpenSubtitles 中文字幕等口语语料统计，CSR 存储，插值平滑），配合 beam search 做整句解码，长句靠前后文选词。
+- 词库不是拍脑袋来的，而是 **wordfreq + SUBTLEX-CH（3355 万字影视字幕）+ jieba 词典三源融合**，再按词频累计「字-读音」证据修正多音字；口语里高频、词典没收的组合（我的/你的/好的/对吧/什么的…）用无监督新词发现（PMI + 邻字熵）和功能组合词计数补齐；短剧/电商/A 股/办公领域词用 `data/raw/curated_words.tsv` 人工补权重（267 条）。
+- 加了两层 n-gram 语言模型：**词级 bigram**（OpenSubtitles 中文字幕 + Tatoeba 等口语语料统计，CSR 存储，计数平滑插值）配合 beam search 做整句解码；**字符级 bigram**（同语料相邻汉字条件概率，每字 top-32 后继）对整句候选重排，补足词级模型覆盖不到的跨词/单字搭配。
 - 词库、bigram、二进制打包、评测全部脚本化、可重建、可复现（见 [词库与语言模型是怎么做的](#词库与语言模型是怎么做的)）。
 - 代码和发布包不含任何网络请求；用户词库存在本机，支持导出/导入做迁移。
 
@@ -224,17 +225,21 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
 ### 词库（`Tools/build_lexicon.py` → `data/lexicon.tsv` → `Tools/pack_lexicon.py` → `data/lexicon.bin`）
 
 - **多源词频融合**：`wordfreq`（zh，现代网络/新闻/字幕综合词频）、`SUBTLEX-CH`（Cai & Brysbaert 2010，33,546,516 词的影视字幕语料）、`jieba` 词典（旧新闻语料），按 per-billion 速率对齐尺度后加权（0.50 / 0.25 / 0.25）。wordfreq 大词表里的分词碎片（如「快地」「没时」）做了降权剔除。
+- **口语新词挖掘**（`Tools/mine_words.py` → `data/raw/mined_words.tsv`，2,383 条）：在清洗后的口语语料上做两遍无监督新词发现——凝聚度 PMI 粗筛候选 + 左右邻字熵过滤「只能粘在固定上下文里」的碎片，再用 wordfreq zipf ≥ 3.5 滤噪；产出「不知道、是什么、告诉我、的时候、在哪里」这类词典源漏收的口语高频组合（二/三字），按语料 per-billion 词频并入。
+- **功能组合词补缺**（`Tools/count_chunks.py` → `data/raw/curated_chunks.tsv`，92 词）：代词+的、应答/疑问短语（我的、你的、好的、对吧、知道了…）凝聚度偏低、PMI 挖不出来，改为在语料里直接计数；`build_lexicon.py` 只补「不在任何其他词源里」的词，避免压过同音常用词（如「好吗」压过「号码」、「都是」压过「都市」）。
+- **繁体归一**：CC-CEDICT 等含繁体的词源先经 OpenCC `t2s` 归一到简体再合并去重。
 - **读音**：单字来自 `pinyin-data`，词组来自 `phrase-pinyin-data` / CC-CEDICT / SUBTLEX；多音字按「该字在所有词里的实际读音」统计证据分配权重，剔除 2091 个无证据冷僻又音，次常用又音按占比平方/立方压低；单字排序用真实字频（wordfreq 字频 + 词内字频混合，人名用字离线加权）。
-- **领域词**：`data/raw/curated_words.tsv` 共 266 条，覆盖短剧/网文、电商、A 股、办公互联网（微短剧、霸总、填权、带货、飞书、甲方……），带显式拼音与权重。
-- **规模**：506,706 条、336,568 个拼音桶、410 个音节；另有 57,614 个前缀预测桶（1–5 字母前缀，每桶 top 24，词频×口语加权）、267 个符号（`data/raw/curated_symbols.tsv`）、20,923 个单字默认读音。
+- **领域词**：`data/raw/curated_words.tsv` 共 267 条，覆盖短剧/网文、电商、A 股、办公互联网（微短剧、霸总、填权、带货、飞书、甲方……）及重点地名（西安等），带显式拼音与权重。
+- **规模**：506,500 条、339,472 个拼音桶、409 个音节；另有 83,692 个简拼桶、57,904 个前缀预测桶（1–5 字母前缀，每桶 top 24，词频×口语加权）、267 个符号（`data/raw/curated_symbols.tsv`）、17,375 个单字默认读音。
 
-### bigram 语言模型
+### 语言模型
 
-- **语料**：OPUS OpenSubtitles v2018 中文字幕（主）、Tatoeba 中文例句、TED 中文演讲。
-- **统计**：`Tools/corpus_bigram.swift` 用词典对语料做最大匹配分词，统计词对计数与行总计；`data/raw/curated_bigrams.tsv` 人工补少量领域搭配。剪枝后词表 133,043 词、词对 1,937,425（只保留出现 ≥3 次的搭配）。
+- **语料**：OPUS OpenSubtitles v2018 中文字幕（主）、Tatoeba 中文例句、TED 中文演讲；统一经 `Tools/prepare_corpus.py` 用 OpenCC 繁转简、只留含中文的行（`.build/corpus_clean/`，约 1.39 亿汉字）。字幕里混有 1%–45% 的繁体行，不归一就会出现「勤奮」压过「勤奋」、「嗎」压过「吗」。
+- **词级 bigram**：`Tools/corpus_bigram.swift` 用词典对语料做最大匹配分词（分词惩罚 2.0），统计词对计数与行总计；`data/raw/curated_bigrams.tsv` 人工补少量领域搭配。剪枝后 bigram 词表 140,220 词、词对 2,467,307（只保留出现 ≥3 次的搭配）。
 - **解码**：beam search 每个候选携带 `lastBigramId`，打分用计数平滑插值
-  `λ_eff = λ·c/(c+κ)`，`P(w|prev) = λ_eff·(c/t) + (1-λ_eff)·P_uni`（λ=0.9、κ=2，搭配越少见越信一元概率；没见过的搭配不额外惩罚；句首/词表外前词直接退回一元）。
-- **二进制格式**（`data/lexicon.bin` v3，54.7 MB）：单文件 mmap；条目表 + 字符串 blob + 全拼桶哈希 + 独立简拼哈希 + CSR bigram（行偏移 / 词 id / 计数 / 行总计）+ 前缀预测桶哈希 + 符号表 + 单字默认拼音表。header 自 208 字节向后兼容扩展到 304 字节，加载 2–3 ms；运行期不解析文本。
+  `λ_eff = λ·c/(c+κ)`，`P(w|prev) = λ_eff·(c/t) + (1-λ_eff)·P_uni`（λ=0.9、κ=2，搭配越少见越信一元概率；没见过的搭配默认不额外惩罚，`bigramMissPenalty` 可调；句首/词表外前词直接退回一元）。
+- **字符级 bigram**：`Tools/char_bigram.swift` 统计相邻汉字的条件概率 `P(c|prev) = λ·c(prev,c)/total(prev) + (1-λ)·P_uni(c)`（λ=0.7），标点/换行/英文切断上下文并记入 BOS 行，每行保留 top-32 后继（V=9,246 字、K=32，1.75 MB）。运行时只对音节数 ≥ 4 的整句候选（`n ≥ 8`）按 `score + 0.2 × charBigram.score(文本)` 重排，短词不重排，避免常用字搭配偏好压过词频（否则会出现 `jiaban → 甲板`、`kefu → 克服` 这类误伤）。
+- **二进制格式**（`data/lexicon.bin` v4，60.6 MB）：单文件 mmap；条目表 + 字符串 blob + 全拼桶哈希 + 独立简拼哈希 + CSR bigram（行偏移 / 词 id / 计数 / 行总计）+ 前缀预测桶哈希 + 符号表 + 单字默认拼音表 + 字符 bigram blob（`PYXCBG02`：chars / backoffLog / rows）。header 自 208 字节向后兼容扩展到 304 字节，v4 在 304–400 追加 96 字节扩展（字符 bigram 偏移 / 长度 / V / K）；加载 2–4 ms，运行期不解析文本；v3 词典仍可读（字符 bigram 为 nil，自动关闭重排）。
 
 ### 评测
 
@@ -244,9 +249,10 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
 | --- | --- | --- | --- |
 | 0.2.x（旧词库，一元模型，225 条） | 176/225 | 78.1% | 92.0% |
 | 0.3.0–0.6.1（新词库 + bigram，225 条基线） | 225/225 | 99.1% | 100% |
-| **0.6.1 引擎 × 1000 条评测集** | **961/1000** | **94.0%（939/999）** | **98.3%（982/999）** |
+| 0.6.1 引擎 × 1000 条评测集 | 961/1000 | 94.0%（939/999） | 98.3%（982/999） |
+| **当前引擎（新词挖掘 + 功能组合词 + 字符 bigram） × 1000 条** | **966/1000** | **94.4%（943/999）** | **99.0%（989/999）** |
 
-分类明细（1000 条）：
+分类明细（1000 条，当前引擎）：
 
 | 分类 | 条数 | 通过 | top1 | top5 |
 | --- | --- | --- | --- | --- |
@@ -259,19 +265,19 @@ sudo lsof -i -p "$(pgrep PinyinXHelper)"
 | 常用词汇·四字 | 100 | 100/100 | 100/100 | 100/100 |
 | 多音字词 | 50 | 50/50 | 44/50 (88.0%) | 50/50 |
 | 领域词汇 | 80 | 80/80 | 69/80 (86.2%) | 80/80 |
-| 地名品牌 | 45 | 44/45 | 43/45 (95.6%) | 44/45 (97.8%) |
-| 长句·整句 | 120 | 82/120 (68.3%) | 82/120 (68.3%) | 104/120 (86.7%) |
+| 地名品牌 | 45 | 45/45 | 43/45 (95.6%) | 45/45 |
+| 长句·整句 | 120 | 86/120 (71.7%) | 86/120 (71.7%) | 110/120 (91.7%) |
 
 口径说明：
 
 - 常用词选词来自 wordfreq；整句来自 Tatoeba `cmn_sentences`（CC BY 2.0 FR）筛选的 6–14 字简体中性日常句；多音字、领域词汇、地名品牌为人工词表。
 - 拼音真值由 pypinyin（无调、ü→v）生成，并校验为 `lexicon.tsv` 中该词的合法读音（独立于词典排序）。
 - 目标词是该拼音桶词频第一时用 `top1`；存在更高频同音词时用 `top5`（允许在同音候选里选择）；`any` 仅保留原 `yu` 用例。
-- 失败分析（39 条，均为 top1 未完全命中）：
-  - 38 条是整句 top1，主要输在同音代词/虚词（他/她/它、的/得、在/再、做/作、是/时、吧/把、那/哪、嘛/吗、就/久）；其中 22 条在 top5 内命中。
-  - 整句 top5 也未命中的 16 条，根因是：代词组合与单字同音（「是/时」「唱/长/场」「背/被」「既/即」「即/机/急」等）；OOV/低频多字词靠单字拼出（`洋子`、`打理`、`玻璃花瓶` 等）；以及 bigram 语料未过滤繁体字，出现 `勤奮` 压过 `勤奋`、`嗎` 压过 `吗` 的现象。
-  - 1 条地名：`xian` 中「西安」排第 16（在「先/县/现」等单字之后），top5 未命中。
-- 复现：`Tools/.venv/bin/python Tools/build_eval_cases.py && Tools/.venv/bin/python Tools/eval_lexicon.py`。脚本支持 `--cat 分类关键词`、`--failures N`、`--verbose`；全部通过时退出码 0，有失败时退出码 1。
+- 失败分析（34 条失败，全部是「长句·整句」；880 条词/单字评测全部通过，其中 857 条 top1（97.4%））：
+  - **24 条仅 top1 未命中**（期望仍在 top5）：其中 **10 条是整句里「他/她/它」的纯代词同音互换**——语料中「他」的频率远高于「她/它」，模型没有性别/指代语义线索；其余 14 条是单字同音或分词边界，如 养/样、夹/加、着/这、试/事/是、讲/将、向/想、喝/和/河、钱/前、是/十/时、唱/长/场、雨/于/与、只问/指纹、打/大。
+  - **10 条 top5 也未命中**，根因是 OOV 词或低频搭配 + 同音竞争：`洋子`（bigram 偏向 样子/政治）、`打理`（偏向 大力/大礼）、`复合词/看似/精不精`（被拆成 符合此/看是/指纹 颈部经）、`半价/搬家`、`既/即`、`请即`（被拆成 请机/情急）、单字 养/样、背/被。
+  - 典型改善：`wodegoubinidexiao` → 我的狗比你的小（补入「我的/你的」等口语组合词后不再逐字扣分词惩罚，top1 正确）；`xian` 中「西安」由第 16 位升到第 3 位（地名品牌 45/45 全部进入 top5）。
+- 复现：`Tools/.venv/bin/python Tools/build_eval_cases.py && Tools/.venv/bin/python Tools/eval_lexicon.py`。脚本支持 `--cat 分类关键词`、`--failures N`（默认 30，0 = 全部）、`--verbose`；全部通过时退出码 0，有失败时退出码 1。
 
 ## 从源码构建
 
@@ -283,17 +289,28 @@ swift build -c release --disable-sandbox
 ./scripts/build_installer.sh          # 产物 dist/PinyinX-<版本>.pkg
 
 # 2) 没有 lexicon.bin 时：从 Releases 下载 lexicon.bin 放到 data/，或从零重建
-#    （从零重建需要自行准备 data/raw/ 下的原始语料，见 Tools/build_lexicon.py 顶部注释）
+#    （从零重建需要自行准备 data/raw/ 下的原始语料与词典源，见 Tools/build_lexicon.py 顶部注释）
 python3 -m venv Tools/.venv && Tools/.venv/bin/pip install wordfreq jieba pypinyin opencc-python-reimplemented
-Tools/.venv/bin/python Tools/build_lexicon.py         # -> data/lexicon.tsv
+Tools/.venv/bin/python Tools/prepare_corpus.py        # 原始语料 → .build/corpus_clean/（繁转简、清洗）
+Tools/.venv/bin/python Tools/build_lexicon.py         # -> data/lexicon.tsv（三源融合 + 字音证据 + 领域词）
+Tools/.venv/bin/python Tools/mine_words.py            # 口语新词挖掘 -> data/raw/mined_words.tsv
+Tools/.venv/bin/python Tools/count_chunks.py          # 功能组合词计数 -> data/raw/curated_chunks.tsv
+Tools/.venv/bin/python Tools/build_lexicon.py         # 再融合一次（把新词与组合词并入）
 swiftc -O Tools/corpus_bigram.swift -o .build/corpus_bigram
-.build/corpus_bigram --lexicon data/lexicon.tsv --penalty 2.0 \
-    --corpus data/raw/new/corpus/opensubtitles_zh_cn.txt \
-    --out data/bigram_counts.bin --min-count 2
-Tools/.venv/bin/python Tools/pack_lexicon.py          # -> data/lexicon.bin
+.build/corpus_bigram --lexicon data/lexicon.tsv --penalty 2.0 --min-count 2 \
+    --corpus .build/corpus_clean/opensubtitles.txt --corpus .build/corpus_clean/ted2020.txt \
+    --corpus .build/corpus_clean/tedtalks.txt --corpus .build/corpus_clean/cmn.txt \
+    --out data/bigram_counts.bin
+swiftc -O Tools/char_bigram.swift -o .build/char_bigram
+.build/char_bigram --topk 32 --lambda 0.7 --out data/char_bigram.bin \
+    --corpus .build/corpus_clean/opensubtitles.txt --corpus .build/corpus_clean/ted2020.txt \
+    --corpus .build/corpus_clean/tedtalks.txt --corpus .build/corpus_clean/cmn.txt
+Tools/.venv/bin/python Tools/pack_lexicon.py          # -> data/lexicon.bin（v4，内嵌词级 + 字符级 bigram）
 Tools/.venv/bin/python Tools/build_eval_cases.py       # 生成/补全 1000 条评测集（需 pypinyin、opencc）
-Tools/.venv/bin/python Tools/eval_lexicon.py          # 跑评测集（--cat 地名品牌 / --verbose 等）
+Tools/.venv/bin/python Tools/eval_lexicon.py          # 跑评测集（--cat 地名品牌 / --failures 0 / --verbose 等）
 ```
+
+> `mine_words.py` 会读取现有 `data/lexicon.tsv` 跳过已收录词，所以第一次从零构建时若还没有 lexicon.tsv 也能直接跑（只按语料统计），之后建议按上面的顺序再重建一次；`curated_chunks.tsv` 与 `build_lexicon.py` 只对有统计的组合词做「只补缺」融合。
 
 其它入口：
 
@@ -307,22 +324,28 @@ Tools/.venv/bin/python Tools/eval_lexicon.py          # 跑评测集（--cat 地
 
 ```
 Sources/
-  PinyinEngine/    词典（mmap 二进制 / TSV）、bigram 模型、整句解码器、输入会话、搜狗词库解析（SogouDictionary.swift）
+  PinyinEngine/    词典（mmap 二进制 / TSV）、词级 bigram 与字符级 bigram 模型（CharBigramModel.swift）、整句解码器、输入会话、搜狗词库解析（SogouDictionary.swift）
   PinyinUI/        按键→会话的 InputComposer、自绘候选窗（单行/多行网格）
   PinyinXHelper/   菜单栏辅助 App：事件拦截、光标定位、文本注入、菜单、用户数据迁移、检查更新
   PinyinX/         IMK 原生输入法（需 Developer ID 证书）
   PinyinXDemo/     独立演示 App
-  PinyinXCheck/    命令行校验 / 基准 / 评测驱动 / 搜狗词库解析（--sogou <文件>）
+  PinyinXCheck/    命令行校验 / 基准 / 评测驱动 / 搜狗词库解析（--sogou <文件>）；解码参数可用 PINYINX_* 环境变量覆盖（调参用）
 Resources/         Info.plist、图标、安装向导页面（welcome/conclusion.html）
 Tools/
-  build_lexicon.py   词库构建（三源融合 + 字音证据 + 领域词）
-  corpus_bigram.swift 语料分词与 bigram 统计
-  pack_lexicon.py    打包 lexicon.bin（v3：+前缀预测/符号表/单字拼音）
+  prepare_corpus.py  语料清洗（OpenCC 繁转简、只留中文行）→ .build/corpus_clean/
+  build_lexicon.py   词库构建（三源融合 + 口语新词/功能组合词 + 字音证据 + 领域词 + 繁体归一）
+  mine_words.py      口语新词挖掘（PMI + 邻字熵，两遍扫描）→ data/raw/mined_words.tsv
+  count_chunks.py    功能组合词语料计数 → data/raw/curated_chunks.tsv
+  corpus_bigram.swift 语料分词与词级 bigram 统计 → data/bigram_counts.bin
+  char_bigram.swift  字符级 bigram 统计（相邻汉字条件概率，top-32 后继）→ data/char_bigram.bin
+  pack_lexicon.py    打包 lexicon.bin（v4：+前缀预测/符号表/单字拼音/字符 bigram）
   eval_cases.tsv     1000 条评测集（11 类，4 列：拼音/期望/判定/分类）
   build_eval_cases.py 评测集生成脚本（wordfreq 选词 + Tatoeba 整句 + pypinyin 注音，可复现）
   eval_lexicon.py    评测脚本（分类汇总 / 失败明细 / 批量调用 PinyinXCheck）
 data/raw/
-  curated_words.tsv    人工领域词（266 条）
+  curated_words.tsv    人工领域词与重点地名（267 条）
+  curated_chunks.tsv   功能组合词语料计数（92 词）
+  mined_words.tsv      口语新词挖掘结果（2,383 条，可重算）
   curated_bigrams.tsv  人工搭配
   curated_symbols.tsv  符号表（v 模式，267 个）
 scripts/           构建 / 打包 / 安装脚本
@@ -331,7 +354,7 @@ scripts/           构建 / 打包 / 安装脚本
 ## 已知限制与路线图
 
 - 形态：目前只有辅助 App 形态，需要辅助功能 + 系统与 App 保护覆盖权限；拿到 Developer ID 证书后计划切换到 `Sources/PinyinX` 的原生 IMK 输入法（届时只需在「输入法」里添加，无全局权限弹窗）。
-- 语言模型：bigram 语料以影视字幕为主，长句仍偶有同音/搭配歧义；计划扩语料到新闻/百科类文本、把 bigram 计数做得更精细。
+- 语言模型：词级 bigram 语料以影视字幕为主，字符级 bigram 再补一层相邻字搭配，但两类模型都不含语义——整句里「他/她/它」这类同音代词、以及 OOV 词（洋子、打理…）仍可能选错；计划扩语料到新闻/百科类文本、把 bigram 计数做得更精细，并考虑更大的上下文（trigram/神经网络语言模型）。
 - 自学习：目前只记住整词，尚未根据用户选择在线更新 bigram。
 - 未做（有意不做）：云输入、联想广告、统计上报、模糊音。
 - 兼容性：主要在 macOS 27.3 / arm64 上验证；macOS 14/15 与 Intel 未充分实测。

@@ -35,6 +35,10 @@ RAW = ROOT / "data" / "raw"
 NEW = RAW / "new"
 OUT = ROOT / "data" / "lexicon.tsv"
 CURATED_FILE = RAW / "curated_words.tsv"
+# 口语语料新词挖掘得到的组合词（Tools/mine_words.py 生成）：word<TAB>rate<TAB>count<TAB>pmi<TAB>zipf
+MINED_FILE = RAW / "mined_words.tsv"
+# 功能组合词（我的/你的/好的/好吗/对吧…）语料词频：Tools/count_chunks.py 生成 word<TAB>rate<TAB>count
+CHUNKS_FILE = RAW / "curated_chunks.tsv"
 
 CJK_RE = re.compile(r"^[\u4e00-\u9fff]+$")
 SYLLABLE_RE = re.compile(r"^[a-z]{1,6}$")
@@ -258,6 +262,56 @@ def load_wordfreq():
     return result, small
 
 
+def load_mined():
+    """口语语料新词挖掘的组合词：word -> per-billion rate（无显式拼音，走 fallback 拼读音）。
+    来源 Tools/mine_words.py（字幕语料 n-gram 凝聚度 + 邻字自由度 + wordfreq 校验）。
+    覆盖「你的/好了/了吗/对的」这类词典不收、口语高频的功能组合，解决拆成单字多付惩罚的问题。"""
+    mined = {}
+    if not MINED_FILE.exists():
+        return mined
+    for lineno, line in enumerate(MINED_FILE.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        word = parts[0]
+        if not CJK_RE.match(word) or not (MIN_WORD_LEN <= len(word) <= MAX_WORD_LEN):
+            continue
+        try:
+            rate = float(parts[1])
+        except ValueError:
+            continue
+        if rate > 0:
+            mined[word] = rate
+    return mined
+
+
+def load_chunks():
+    """功能组合词：word -> per-billion rate。只用于补齐词典里原本没有的词（已有的不叠加）。"""
+    chunks = {}
+    if not CHUNKS_FILE.exists():
+        return chunks
+    for line in CHUNKS_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        word = parts[0]
+        if not CJK_RE.match(word) or not (MIN_WORD_LEN <= len(word) <= MAX_WORD_LEN):
+            continue
+        try:
+            rate = float(parts[1])
+        except ValueError:
+            continue
+        if rate > 0:
+            chunks[word] = rate
+    return chunks
+
+
 def load_curated(valid):
     """返回 word → (boost, tuple pinyin)。"""
     curated = {}
@@ -307,6 +361,11 @@ def main():
     jieba = load_jieba()
     wf_zipf, wf_small = load_wordfreq()
     curated = load_curated(valid)
+    mined = load_mined()
+    chunks_all = load_chunks()
+    known_sources = set(wf_zipf) | set(jieba) | set(st_counts) | set(cedict) | set(phrase) | set(curated)
+    chunks = {w: r for w, r in chunks_all.items() if w not in known_sources}
+    print(f"功能组合词 {len(chunks_all)} 个，其中补缺 {len(chunks)} 个")
 
     jieba_total = sum(jieba.values())
     st_total = 33_546_516  # SUBTLEX-CH 语料词数（文件头注明）
@@ -320,7 +379,7 @@ def main():
 
     # 2) 候选词集合（多字词）
     multi = set()
-    for src in (wf_zipf, jieba, st_counts, cedict, phrase, curated):
+    for src in (wf_zipf, jieba, st_counts, cedict, phrase, curated, mined, chunks):
         for w in src:
             if len(w) >= MIN_WORD_LEN:
                 multi.add(w)
@@ -354,6 +413,12 @@ def main():
             r += W_JIEBA * jieba_rates_raw[w] * jieba_scale
         if w in curated:
             r += curated[w][0]
+        if w in chunks:
+            # 功能组合词：补缺（已有词源的词不叠加），与 mined 重合时取较大值
+            r += max(chunks[w], mined.get(w, 0.0))
+        elif w in mined:
+            # 挖掘词无显式拼音，也不在其它词源里；直接用语料校准过的 per-billion 词频
+            r += mined[w]
         rates[w] = r if r > 0 else FLOOR_RATE
     print(f"wordfreq 疑似噪音词（降权 {WF_NOISE_DEMOTE}x）: {noise_words}")
 
@@ -497,6 +562,34 @@ def main():
             char_entries += 1
         dropped_readings += len(readings) - len(kept)
 
+    # 9b) 繁体/异体条目归一：本输入法面向简体用户，繁体词条会与简体词条抢同一个拼音桶
+    #     （如 勤奮/勤奋、嗎/吗、妳/你）。用 OpenCC t2s 把繁体词映射到简体：
+    #       - 简体形式已在词库（同拼音）→ 丢弃繁体条目（合并）；
+    #       - 否则重命名为简体（词频不变）。
+    #     仅当转换后字数不变时才替换，避免「一乾二净」这类多字映射把拼音对错位。
+    try:
+        import opencc
+    except ImportError:
+        opencc = None
+    trad_dropped = trad_renamed = 0
+    if opencc is not None:
+        cc = opencc.OpenCC("t2s")
+        for (w, p) in list(entries.keys()):
+            if len(w) == 1:
+                pass  # 单字同样处理
+            simp = cc.convert(w)
+            if simp == w:
+                continue
+            if len(simp) != len(w):
+                continue
+            freq = entries.pop((w, p))
+            if (simp, p) in entries:
+                trad_dropped += 1
+            else:
+                entries[(simp, p)] = freq
+                trad_renamed += 1
+        print(f"繁体归一: 丢弃重复 {trad_dropped} 条, 改名为简体 {trad_renamed} 条")
+
     # 10) 写文件
     rows = sorted(entries.items(), key=lambda kv: (kv[0][0], kv[0][1]))
 
@@ -520,7 +613,7 @@ def main():
     words = {w for (w, _), _ in rows}
     size_mb = OUT.stat().st_size / 1024 / 1024
     print(f"\n数据源: 单字 {len(char_readings)}, CEDICT 词 {len(cedict)}, phrase 词 {len(phrase)}, "
-          f"jieba 词 {len(jieba)}, SUBTLEX 词 {len(st_counts)}, wordfreq 词 {len(wf_zipf)}, curated {len(curated)}")
+          f"jieba 词 {len(jieba)}, SUBTLEX 词 {len(st_counts)}, wordfreq 词 {len(wf_zipf)}, curated {len(curated)}, mined {len(mined)}")
     print(f"候选多字词: {len(multi)}（其中 fallback 拼读音 {fallback_count}，无读音丢弃 {dropped_words}）")
     print(f"词典条目: {len(rows)} 条（单字读音 {char_entries}，剔除冷僻无证据又音 {dropped_readings}），"
           f"去重词数: {len(words)}")
